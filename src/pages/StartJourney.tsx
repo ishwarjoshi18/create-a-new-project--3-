@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   Navigation,
@@ -13,17 +13,22 @@ import {
   Bus,
   Bike,
   ArrowRight,
-  Mic,
-  LocateFixed,
   Brain,
+  Route as RouteIcon,
+  ShieldCheck,
+  CloudSun,
+  Sparkles,
+  ArrowLeft,
 } from "lucide-react"
-import { AppPage } from "@/components/sheild/app-page"
-import { VoiceTrigger } from "@/components/sheild/voice-trigger"
+import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import { ErrorState, PageLoader } from "@/components/sheild/states"
 import { AiRiskCard } from "@/components/sheild/ai-risk-card"
+import { AddressInput } from "@/components/sheild/address-input"
+import { MapView, MapLegend, pointMarker } from "@/components/sheild/map-view"
+import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
 import { useToast } from "@/components/sheild/toast"
 import { api, ApiError, toErrorMessage } from "@/lib/api"
-import { useRequireAuth } from "@/lib/hooks"
+import { useAsync, useRequireAuth } from "@/lib/hooks"
 import {
   LocationError,
   formatDistance,
@@ -76,6 +81,26 @@ export default function JourneyPage() {
         /* 404 = no active journey, the normal case here */
       })
   }, [ready, user, navigate])
+
+  // Real places the user has travelled to, used as autocomplete suggestions.
+  const { data: historyData } = useAsync(
+    () => (user ? api.getJourneyHistory(user.sheildId) : Promise.resolve(null)),
+    { enabled: ready && !!user },
+  )
+
+  const recentPlaces = useMemo(() => {
+    const journeys = historyData?.journeys ?? []
+    const seen = new Set<string>()
+    const places: string[] = []
+    for (const j of journeys) {
+      const address = j.destination?.address
+      if (address && !seen.has(address)) {
+        seen.add(address)
+        places.push(address)
+      }
+    }
+    return places
+  }, [historyData])
 
   async function useMyLocation() {
     setLocating(true)
@@ -155,210 +180,289 @@ export default function JourneyPage() {
 
   if (!ready) return <PageLoader />
 
+  const markers = [
+    pointMarker(resolved?.start, "start", "Start"),
+    pointMarker(resolved?.end, "destination", "Destination"),
+  ].filter(Boolean) as NonNullable<ReturnType<typeof pointMarker>>[]
+
+  // Safety is the direct complement of the AI risk score (both 0-100).
+  const safetyScore =
+    analysis != null ? Math.max(0, Math.min(100, 100 - analysis.riskScore)) : null
+
+  const tone = riskTone(analysis?.riskLevel)
+
   return (
-    <AppPage
-      title="Start Safe Journey"
-      subtitle="Plan your route and let SHEild watch over every step."
-      icon={<Navigation className="size-6 text-secondary" />}
-    >
-      {(stage === "form" || stage === "analyzing") && (
-        <form onSubmit={analyzeRoute} className="rounded-2xl glass p-6">
-          {error && (
-            <div className="mb-4">
-              <ErrorState message={error} />
+    <div className="relative isolate min-h-screen overflow-x-hidden bg-background">
+      <Sidebar />
+
+      <main className={`px-4 pb-10 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
+        <div className="mx-auto max-w-7xl">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/15 ring-1 ring-primary/40">
+                <Navigation className="size-5 text-secondary" />
+              </span>
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+                  Plan a safe journey
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  SHEild checks the route before you take a step.
+                </p>
+              </div>
             </div>
-          )}
+          </header>
 
-          <Field
-            label="Current location"
-            icon={<MapPin className="size-4 text-secondary" />}
-            value={origin}
-            onChange={setOrigin}
-            placeholder="e.g. Connaught Place, Delhi"
-            disabled={stage === "analyzing"}
-          />
-          <button
-            type="button"
-            onClick={useMyLocation}
-            disabled={locating || stage === "analyzing"}
-            className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-secondary transition-colors hover:text-foreground disabled:opacity-60"
-          >
-            {locating ? (
-              <span className="size-3.5 animate-spin rounded-full border-2 border-secondary/40 border-t-secondary" />
-            ) : (
-              <LocateFixed className="size-3.5" />
-            )}
-            {locating ? "Locating…" : "Use my current location"}
-          </button>
+          <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
+            {/* Map */}
+            <div className="order-1 overflow-hidden rounded-2xl glass">
+              <div className="h-[38vh] min-h-[280px] w-full sm:h-[45vh] lg:h-[calc(100vh-13rem)]">
+                <MapView markers={markers} className="h-full w-full" />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5">
+                <MapLegend kinds={["start", "destination"]} />
+                <span className="text-[0.7rem] text-muted-foreground">
+                  {markers.length === 2
+                    ? "Straight-line preview · full route appears once you start"
+                    : "Enter a destination to preview the route"}
+                </span>
+              </div>
+            </div>
 
-          <div className="mt-4">
-            <Field
-              label="Destination"
-              icon={<Flag className="size-4 text-secondary" />}
-              value={destination}
-              onChange={setDestination}
-              placeholder="e.g. Hauz Khas, Delhi"
-              disabled={stage === "analyzing"}
-            />
-          </div>
+            {/* Panel */}
+            <div className="order-2 space-y-4">
+              {(stage === "form" || stage === "analyzing") && (
+                <form onSubmit={analyzeRoute} className="rounded-2xl glass p-5">
+                  {error && (
+                    <div className="mb-4">
+                      <ErrorState message={error} />
+                    </div>
+                  )}
 
-          <div className="mt-4">
-            <span className="mb-1.5 block text-sm font-medium text-foreground">
-              Travel mode
-            </span>
-            <div className="grid grid-cols-4 gap-2">
-              {TRAVEL_MODE_OPTIONS.map(({ mode, icon }) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setTravelMode(mode)}
-                  disabled={stage === "analyzing"}
-                  className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-3 text-xs font-medium transition-all duration-300 disabled:opacity-60 ${
-                    travelMode === mode
-                      ? "border-secondary/60 bg-secondary/15 text-secondary"
-                      : "border-border bg-input/40 text-muted-foreground hover:border-secondary/40 hover:text-foreground"
-                  }`}
-                >
-                  {icon}
-                  {mode}
-                </button>
-              ))}
+                  <AddressInput
+                    label="Starting point"
+                    icon={<MapPin className="size-4 shrink-0 text-secondary" />}
+                    value={origin}
+                    onChange={setOrigin}
+                    placeholder="Current location, or type a place"
+                    disabled={stage === "analyzing"}
+                    onUseCurrentLocation={useMyLocation}
+                    locating={locating}
+                  />
+
+                  <div className="mt-4">
+                    <AddressInput
+                      label="Destination"
+                      icon={<Flag className="size-4 shrink-0 text-secondary" />}
+                      value={destination}
+                      onChange={setDestination}
+                      placeholder="e.g. Hauz Khas, Delhi"
+                      recents={recentPlaces}
+                      disabled={stage === "analyzing"}
+                    />
+                  </div>
+
+                  <div className="mt-4">
+                    <span className="mb-1.5 block text-sm font-medium text-foreground">
+                      Travel mode
+                    </span>
+                    <div className="grid grid-cols-4 gap-2 sm:grid-cols-7 lg:grid-cols-4">
+                      {TRAVEL_MODE_OPTIONS.map(({ mode, icon }) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          onClick={() => setTravelMode(mode)}
+                          disabled={stage === "analyzing"}
+                          className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-3 text-xs font-medium transition-all duration-300 disabled:opacity-60 ${
+                            travelMode === mode
+                              ? "border-secondary/60 bg-secondary/15 text-secondary"
+                              : "border-border bg-input/40 text-muted-foreground hover:border-secondary/40 hover:text-foreground"
+                          }`}
+                        >
+                          {icon}
+                          {mode}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={stage === "analyzing" || !destination.trim()}
+                    className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3 text-sm font-semibold text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {stage === "analyzing" ? (
+                      <>
+                        <Radar className="size-4 animate-spin" />
+                        {statusText || "Analyzing…"}
+                      </>
+                    ) : (
+                      <>
+                        <Brain className="size-4" />
+                        Analyze safety
+                      </>
+                    )}
+                  </button>
+                </form>
+              )}
+
+              {stage === "analyzed" && analysis && resolved && (
+                <div className="animate-pop-in space-y-4">
+                  {/* Route summary */}
+                  <div className="rounded-2xl glass p-5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                        Route summary
+                      </h2>
+                      <RiskBadge risk={analysis.riskLevel} />
+                    </div>
+
+                    <div className="mt-4 space-y-2.5">
+                      <RoutePoint
+                        icon={<MapPin className="size-4 text-secondary" />}
+                        label="From"
+                        value={resolved.start.address}
+                      />
+                      <RoutePoint
+                        icon={<Flag className="size-4 text-secondary" />}
+                        label="To"
+                        value={resolved.end.address}
+                      />
+                    </div>
+
+                    <div className="mt-4 grid grid-cols-2 gap-2.5">
+                      <Tile
+                        icon={<ShieldCheck className="size-3.5" />}
+                        label="Safety score"
+                        value={safetyScore != null ? `${safetyScore}/100` : "—"}
+                        valueClass={tone.text}
+                      />
+                      <Tile
+                        icon={<RouteIcon className="size-3.5" />}
+                        label="Distance"
+                        value={
+                          analysis.distanceMeters > 0
+                            ? formatDistance(analysis.distanceMeters)
+                            : "—"
+                        }
+                      />
+                      <Tile
+                        icon={<CloudSun className="size-3.5" />}
+                        label="Weather"
+                        value={
+                          analysis.weather
+                            ? `${analysis.weather.description}${
+                                analysis.weather.temperatureC != null
+                                  ? ` · ${Math.round(analysis.weather.temperatureC)}°C`
+                                  : ""
+                              }`
+                            : "Unavailable"
+                        }
+                      />
+                      <Tile
+                        icon={<Sparkles className="size-3.5" />}
+                        label="Confidence"
+                        value={`${Math.round(analysis.confidence)}%`}
+                      />
+                    </div>
+
+                    <p className="mt-3 text-[0.7rem] text-muted-foreground">
+                      Estimated travel time is calculated from live directions
+                      once the journey starts.
+                    </p>
+                  </div>
+
+                  {/* AI risk analysis */}
+                  <AiRiskCard analysis={analysis} />
+
+                  {error && <ErrorState message={error} />}
+
+                  <button
+                    type="button"
+                    onClick={startJourney}
+                    disabled={starting}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3.5 text-sm font-semibold text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {starting ? (
+                      <>
+                        <span className="size-4 animate-spin rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground" />
+                        Starting journey…
+                      </>
+                    ) : (
+                      <>
+                        Start journey
+                        <ArrowRight className="size-4" />
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStage("form")
+                      setAnalysis(null)
+                      setError("")
+                    }}
+                    disabled={starting}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-input/30 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-input/50 disabled:opacity-60"
+                  >
+                    <ArrowLeft className="size-4" />
+                    Change details
+                  </button>
+                </div>
+              )}
             </div>
           </div>
-
-          <button
-            type="submit"
-            disabled={stage === "analyzing" || !destination.trim()}
-            className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3 text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {stage === "analyzing" ? (
-              <>
-                <Radar className="size-4 animate-spin" />
-                {statusText || "Analyzing…"}
-              </>
-            ) : (
-              <>
-                <Brain className="size-4" />
-                Analyze Safety
-              </>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/dashboard")}
-            className="mt-3 w-full rounded-xl border border-border bg-input/30 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-input/50"
-          >
-            Back to Dashboard
-          </button>
-        </form>
-      )}
-
-      {stage === "analyzed" && analysis && resolved && (
-        <div className="animate-pop-in space-y-5">
-          {/* Route summary */}
-          <div className="rounded-2xl glass p-5 text-sm">
-            <p className="flex items-start gap-2 font-medium text-foreground">
-              <MapPin className="mt-0.5 size-4 shrink-0 text-secondary" />
-              <span className="line-clamp-1">{resolved.start.address}</span>
-            </p>
-            <p className="mt-2 flex items-start gap-2 font-medium text-foreground">
-              <Flag className="mt-0.5 size-4 shrink-0 text-secondary" />
-              <span className="line-clamp-1">{resolved.end.address}</span>
-            </p>
-            {analysis.distanceMeters > 0 && (
-              <p className="mt-3 text-xs text-muted-foreground">
-                Approximately {formatDistance(analysis.distanceMeters)} in a
-                straight line.
-              </p>
-            )}
-          </div>
-
-          {/* AI risk analysis */}
-          <AiRiskCard analysis={analysis} />
-
-          <button
-            type="button"
-            onClick={startJourney}
-            disabled={starting}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3 text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {starting ? (
-              <>
-                <span className="size-4 animate-spin rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground" />
-                Starting journey…
-              </>
-            ) : (
-              <>
-                Start Journey
-                <ArrowRight className="size-4" />
-              </>
-            )}
-          </button>
-
-          {error && <ErrorState message={error} />}
-
-          {/* Voice trigger */}
-          <section className="rounded-2xl glass p-5">
-            <h2 className="mb-4 flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
-              <Mic className="size-4 text-secondary" />
-              Voice trigger
-            </h2>
-            <VoiceTrigger compact />
-          </section>
-
-          <button
-            type="button"
-            onClick={() => {
-              setStage("form")
-              setAnalysis(null)
-              setError("")
-            }}
-            disabled={starting}
-            className="w-full rounded-xl border border-border bg-input/30 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-input/50 disabled:opacity-60"
-          >
-            Change journey details
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/dashboard")}
-            className="w-full rounded-xl border border-secondary/40 bg-secondary/5 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary/15"
-          >
-            Back to Dashboard
-          </button>
         </div>
-      )}
-    </AppPage>
+      </main>
+    </div>
   )
 }
 
-function Field({
-  label,
+function RoutePoint({
   icon,
+  label,
   value,
-  onChange,
-  placeholder,
-  disabled,
 }: {
-  label: string
   icon: React.ReactNode
+  label: string
   value: string
-  onChange: (v: string) => void
-  placeholder: string
-  disabled?: boolean
 }) {
   return (
-    <label className="block">
-      <span className="mb-1.5 block text-sm font-medium text-foreground">{label}</span>
-      <span className="flex items-center gap-2 rounded-xl border border-border bg-input/40 px-3 py-2.5 transition-colors focus-within:border-secondary/60">
-        {icon}
-        <input
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
-          disabled={disabled}
-          className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-60"
-        />
+    <div className="flex items-start gap-2.5">
+      <span className="mt-0.5 shrink-0">{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+          {label}
+        </span>
+        <span className="block text-sm font-medium text-foreground">{value}</span>
       </span>
-    </label>
+    </div>
+  )
+}
+
+function Tile({
+  icon,
+  label,
+  value,
+  valueClass,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  valueClass?: string
+}) {
+  return (
+    <div className="rounded-xl border border-border bg-input/25 p-3">
+      <span className="flex items-center gap-1.5 text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+        <span className="text-secondary">{icon}</span>
+        {label}
+      </span>
+      <span
+        className={`mt-1 block text-sm font-semibold text-foreground ${valueClass ?? ""}`}
+      >
+        {value}
+      </span>
+    </div>
   )
 }
