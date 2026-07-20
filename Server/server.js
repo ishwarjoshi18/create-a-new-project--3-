@@ -1,0 +1,91 @@
+require("dotenv").config();
+
+const mongoose = require("mongoose");
+
+const app = require("./app");
+const connectDB = require("./config/db");
+
+const PORT = process.env.PORT || 5000;
+
+// Startup guard: the app cannot sign or verify tokens without this.
+const REQUIRED_ENV = ["MONGO_URI", "JWT_SECRET"];
+
+const assertEnv = () => {
+
+    const missing = REQUIRED_ENV.filter((key) => !process.env[key]);
+
+    if (missing.length) {
+        throw new Error(`Missing required environment variables: ${missing.join(", ")}`);
+    }
+};
+
+// ==========================================
+// Connect Database & Start Server
+// ==========================================
+
+const startServer = async () => {
+
+    try {
+
+        assertEnv();
+
+        await connectDB();
+
+        const server = app.listen(PORT, () => {
+            console.log("=================================");
+            console.log("🚀 SHEild Backend Started");
+            console.log(`🌐 Server : http://localhost:${PORT}`);
+            console.log(`🧩 Env    : ${process.env.NODE_ENV || "development"}`);
+            console.log("=================================");
+        });
+
+        registerShutdownHooks(server);
+
+    } catch (error) {
+
+        console.error("❌ Failed to Start Server");
+        console.error(error.message);
+
+        process.exit(1);
+    }
+};
+
+// ==========================================
+// Graceful Shutdown
+// ==========================================
+//
+// Stops accepting new connections, then closes the Mongo pool, so in-flight
+// requests are not cut off mid-write on redeploy.
+
+const registerShutdownHooks = (server) => {
+
+    const shutdown = async (signal) => {
+
+        console.log(`\n${signal} received. Shutting down gracefully...`);
+
+        server.close(async () => {
+            await mongoose.connection.close(false);
+            console.log("✅ Connections closed");
+            process.exit(0);
+        });
+
+        // Don't hang forever if a socket refuses to close.
+        setTimeout(() => process.exit(1), 10000).unref();
+    };
+
+    ["SIGINT", "SIGTERM"].forEach((signal) =>
+        process.on(signal, () => shutdown(signal))
+    );
+
+    process.on("unhandledRejection", (reason) => {
+        console.error("❌ Unhandled Promise Rejection:", reason);
+        shutdown("unhandledRejection");
+    });
+
+    process.on("uncaughtException", (error) => {
+        console.error("❌ Uncaught Exception:", error);
+        process.exit(1);
+    });
+};
+
+startServer();

@@ -1,0 +1,448 @@
+const Journey = require("../models/Journey");
+const User = require("../models/User");
+
+const ApiError = require("../utils/ApiError");
+const asyncHandler = require("../utils/asyncHandler");
+const { sendSuccess } = require("../utils/apiResponse");
+
+const { getRouteDetails, getSafetyContext } = require("../services/mapServices");
+
+const {
+    recordJourneyStart,
+    recordEmergency,
+    recordJourneyCompletion
+} = require("../services/safetyIntelligenceService");
+
+const { haversineDistanceMeters } = require("../utils/geo");
+
+const {
+    validateStartJourney,
+    validateUpdateLocation,
+    validateJourneyId,
+    validateSheildIdParam
+} = require("../validators/journeyValidator");
+
+const ACTIVE_JOURNEY_STATUSES = ["Active", "Emergency"];
+
+// ==========================================
+// Safety Score
+// ==========================================
+//
+// Score is 0-100: how well the area around the route is covered by safety
+// infrastructure. Weights now total exactly 100, so the thresholds in
+// calculateRiskLevel are reachable.
+//
+// The previous weights totalled 58 while "Low" required >= 80, which made
+// "Low" mathematically impossible — invisible while the Places API returned
+// nothing, but wrong the moment real data arrived.
+//
+// `saturation` is how many places earn full marks for that category, so the
+// score grades density instead of mere presence (one police station in 3 km
+// is not the same as five).
+
+const SAFETY_WEIGHTS = {
+    policeStations: { weight: 35, saturation: 3 },
+    hospitals: { weight: 25, saturation: 3 },
+    metroStations: { weight: 15, saturation: 2 },
+    busStops: { weight: 15, saturation: 3 },
+    petrolPumps: { weight: 10, saturation: 2 }
+};
+
+const calculateSafetyScore = (context) =>
+    Math.round(
+        Object.entries(SAFETY_WEIGHTS).reduce((score, [key, { weight, saturation }]) => {
+
+            const count = context[key]?.length || 0;
+
+            return score + Math.min(count / saturation, 1) * weight;
+
+        }, 0)
+    );
+
+const calculateRiskLevel = (score) => {
+
+    if (score >= 80) return "Low";
+
+    if (score >= 50) return "Medium";
+
+    return "High";
+};
+
+// ==========================================
+// Shared Journey Loader
+// ==========================================
+//
+// The "find the journey, reject if it is already finished" preamble was
+// repeated in updateLiveLocation, triggerSOS, confirmSafeArrival and
+// endJourney.
+
+const loadJourneyForUpdate = async (journeyId, userId) => {
+
+    const journey = await Journey.findById(journeyId);
+
+    if (!journey) {
+        throw ApiError.notFound("Journey not found");
+    }
+
+    // Ownership: a valid token for one account must never be able to update,
+    // end, or raise an SOS on somebody else's journey.
+    if (String(journey.userId) !== String(userId)) {
+        throw ApiError.forbidden("This journey doesn't belong to you");
+    }
+
+    if (journey.status === "Completed") {
+        throw ApiError.badRequest("Journey already completed");
+    }
+
+    return journey;
+};
+
+// ==========================================
+// SHEild ID Ownership
+// ==========================================
+//
+// Journey routes address the user by sheildId in the body or URL. That value
+// is caller-supplied, so it must be checked against the token rather than
+// trusted.
+
+const assertOwnsSheildId = (req, sheildId) => {
+
+    if (req.user?.sheildId !== sheildId) {
+        throw ApiError.forbidden("You can only access your own journeys");
+    }
+};
+
+// Compact safety summary attached to completion responses, so a client can
+// show a level-up or newly unlocked badge without a second request.
+// Purely additive: existing response fields are untouched.
+const summarizeSafety = (safety) => {
+
+    if (!safety) return null;
+
+    return {
+        safetyLevel: safety.safetyLevel,
+        safetyBadge: safety.safetyBadge,
+        unlockedBadges: safety.badges.filter((badge) =>
+            safety.unlockedNow.includes(badge.code)
+        )
+    };
+};
+
+const findUserBySheildId = async (sheildId, projection = "_id") => {
+
+    const user = await User.findOne({ sheildId }).select(projection).lean();
+
+    if (!user) {
+        throw ApiError.notFound("User not found");
+    }
+
+    return user;
+};
+
+// ==========================================
+// Start Journey
+// ==========================================
+
+const startJourney = asyncHandler(async (req, res) => {
+
+    const { sheildId, startLocation, destination, travelMode } =
+        validateStartJourney(req.body);
+
+    assertOwnsSheildId(req, sheildId);
+
+    const user = await User.findOne({ sheildId })
+        .select("_id guardianIds")
+        .lean();
+
+    if (!user) {
+        throw ApiError.notFound("User not found");
+    }
+
+    // Reject before doing any (billable) Maps work.
+    const existingJourney = await Journey.exists({
+        userId: user._id,
+        status: { $in: ACTIVE_JOURNEY_STATUSES }
+    });
+
+    if (existingJourney) {
+        throw ApiError.badRequest("User already has an active journey");
+    }
+
+    // Both calls are key-guarded and fail soft to empty results, so a Maps
+    // outage or a missing GOOGLE_MAPS_API_KEY degrades the journey's route
+    // data instead of blocking the journey from starting.
+    const [routes, safetyContext] = await Promise.all([
+        getRouteDetails(startLocation, destination),
+        getSafetyContext(startLocation)
+    ]);
+
+    const safetyScore = calculateSafetyScore(safetyContext);
+
+    const bestRoute = routes[0] || null;
+
+    // Prefer the real road distance from Directions. Fall back to
+    // straight-line distance so distance statistics still work while Maps
+    // billing is disabled.
+    const distanceMeters = bestRoute?.distanceValue
+        || haversineDistanceMeters(startLocation, destination);
+
+    const journey = await Journey.create({
+        userId: user._id,
+        guardianIds: user.guardianIds,
+        startLocation,
+        destination,
+        currentLocation: startLocation,
+        travelMode,
+        status: "Active",
+
+        routeDistance: bestRoute?.distance || "",
+        estimatedDuration: bestRoute?.duration || "",
+        recommendedRoute: bestRoute?.routeIndex || 0,
+        startAddress: bestRoute?.startAddress || "",
+        endAddress: bestRoute?.endAddress || "",
+        polyline: bestRoute?.polyline || "",
+        alternativeRoutes: routes,
+
+        safetyScore,
+        riskLevel: calculateRiskLevel(safetyScore),
+        distanceMeters,
+
+        nearbyPolice: safetyContext.policeStations,
+        nearbyHospitals: safetyContext.hospitals,
+        nearbyPetrolPumps: safetyContext.petrolPumps,
+        nearbyMetroStations: safetyContext.metroStations
+    });
+
+    // Counts the journey and flags night travel. Never blocks the response.
+    await recordJourneyStart(user._id, journey);
+
+    return sendSuccess(res, {
+        status: 201,
+        message: "Journey Started Successfully",
+        data: {
+            journey,
+            routes,
+            nearbyPolice: safetyContext.policeStations,
+            nearbyHospitals: safetyContext.hospitals,
+            nearbyPetrolPumps: safetyContext.petrolPumps,
+            nearbyMetroStations: safetyContext.metroStations
+        }
+    });
+});
+
+// ==========================================
+// Get Current Journey
+// ==========================================
+
+const getCurrentJourney = asyncHandler(async (req, res) => {
+
+    const { sheildId } = validateSheildIdParam(req.params);
+
+    assertOwnsSheildId(req, sheildId);
+
+    const user = await findUserBySheildId(sheildId);
+
+    const journey = await Journey.findOne({
+        userId: user._id,
+        status: { $in: ACTIVE_JOURNEY_STATUSES }
+    }).lean();
+
+    if (!journey) {
+        throw ApiError.notFound("No Active Journey Found");
+    }
+
+    return sendSuccess(res, {
+        data: { journey }
+    });
+});
+
+// ==========================================
+// Update Live Location
+// ==========================================
+
+const updateLiveLocation = asyncHandler(async (req, res) => {
+
+    const { journeyId, currentLocation } = validateUpdateLocation(req.body);
+
+    const journey = await loadJourneyForUpdate(journeyId, req.user.id);
+
+    journey.currentLocation = currentLocation;
+
+    await journey.save();
+
+    return sendSuccess(res, {
+        message: "Location Updated Successfully",
+        data: {
+            currentLocation: journey.currentLocation,
+            updatedAt: journey.updatedAt
+        }
+    });
+});
+
+// ==========================================
+// Trigger SOS
+// ==========================================
+
+const triggerSOS = asyncHandler(async (req, res) => {
+
+    const { journeyId } = validateJourneyId(req.body);
+
+    const journey = await loadJourneyForUpdate(journeyId, req.user.id);
+
+    if (journey.status === "Emergency") {
+        throw ApiError.badRequest("SOS already triggered");
+    }
+
+    journey.status = "Emergency";
+    journey.isEmergency = true;
+    journey.emergencyTime = new Date();
+
+    // Permanent flag: isEmergency and emergencyTime are cleared on completion,
+    // so analytics would otherwise lose all record of this SOS.
+    journey.hadEmergency = true;
+
+    await journey.save();
+
+    // Trust score penalty, streak resets and emergency counters. A missing
+    // user is a no-op inside the service, so an orphaned journey can never
+    // fail the SOS after it has already been recorded.
+    await recordEmergency(journey.userId);
+
+    return sendSuccess(res, {
+        message: "SOS Triggered Successfully",
+        data: {
+            emergency: {
+                journeyId: journey._id,
+                guardianIds: journey.guardianIds,
+                currentLocation: journey.currentLocation,
+                destination: journey.destination,
+                emergencyTime: journey.emergencyTime,
+                status: journey.status
+            }
+        }
+    });
+});
+
+// ==========================================
+// Journey Completion
+// ==========================================
+//
+// endJourney and confirmSafeArrival previously duplicated this block almost
+// line for line. The only difference is that confirming a safe arrival also
+// credits the user's safety stats, which endJourney did not do. That
+// distinction is preserved.
+
+const completeJourney = async (journey, { confirmed = false } = {}) => {
+
+    const now = new Date();
+
+    // Measured duration, used for averageJourneyDuration statistics.
+    journey.durationSeconds = Math.max(
+        0,
+        Math.round((now - new Date(journey.startedAt || now)) / 1000)
+    );
+
+    if (journey.hadEmergency) {
+        journey.emergencyResolvedAt = now;
+    }
+
+    journey.status = "Completed";
+    journey.isSafe = true;
+    journey.safeArrivalConfirmed = confirmed;
+    journey.isEmergency = false;
+    journey.emergencyTime = null;
+    journey.safeArrivalTime = now;
+    journey.endedAt = now;
+
+    await journey.save();
+
+    return journey;
+};
+
+// ==========================================
+// Confirm Safe Arrival
+// ==========================================
+
+const confirmSafeArrival = asyncHandler(async (req, res) => {
+
+    const { journeyId } = validateJourneyId(req.body);
+
+    const journey = await loadJourneyForUpdate(journeyId, req.user.id);
+
+    await completeJourney(journey, { confirmed: true });
+
+    // credited: awards trust score, streaks and badges. A journey that went
+    // through SOS and still ended safely earns the higher "emergency resolved"
+    // bonus instead of the routine safe-journey award.
+    const safety = await recordJourneyCompletion(journey.userId, journey, {
+        credited: true
+    });
+
+    return sendSuccess(res, {
+        message: "Safe Arrival Confirmed",
+        data: {
+            journey,
+            safety: summarizeSafety(safety)
+        }
+    });
+});
+
+// ==========================================
+// End Journey
+// ==========================================
+
+const endJourney = asyncHandler(async (req, res) => {
+
+    const { journeyId } = validateJourneyId(req.body);
+
+    const journey = await loadJourneyForUpdate(journeyId, req.user.id);
+
+    await completeJourney(journey);
+
+    // credited: false — ending a journey records journey statistics but does
+    // NOT award trust score or streaks. This preserves the existing behaviour
+    // where only a confirmed safe arrival credits safety stats.
+    await recordJourneyCompletion(journey.userId, journey, { credited: false });
+
+    return sendSuccess(res, {
+        message: "Journey Completed Successfully",
+        data: { journey }
+    });
+});
+
+// ==========================================
+// Journey History
+// ==========================================
+
+const getJourneyHistory = asyncHandler(async (req, res) => {
+
+    const { sheildId } = validateSheildIdParam(req.params);
+
+    assertOwnsSheildId(req, sheildId);
+
+    const user = await findUserBySheildId(sheildId);
+
+    // Served by the { userId, createdAt } index. .lean() avoids hydrating a
+    // full Mongoose document per journey for a read-only response.
+    const journeys = await Journey.find({ userId: user._id })
+        .sort({ createdAt: -1 })
+        .select("-__v")
+        .lean();
+
+    return sendSuccess(res, {
+        data: {
+            totalJourneys: journeys.length,
+            journeys
+        }
+    });
+});
+
+module.exports = {
+    startJourney,
+    getCurrentJourney,
+    updateLiveLocation,
+    endJourney,
+    triggerSOS,
+    confirmSafeArrival,
+    getJourneyHistory
+};
