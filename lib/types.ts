@@ -294,3 +294,31 @@ export type MonthlyAnalytics = {
   trustScore: number
   safetyLevel: string
 }
+
+// ==========================================
+// Guardian Portal
+// ==========================================
+//
+// A guardian holds their own account and token, separate from the protected
+// user's. The Guardian schema binds one guardian document to exactly one
+// sheildId, so a guardian dashboard resolves to a single linked user.
+
+export type GuardianAccount = {
+  guardianId: string
+  guardianName: string
+  relation: string
+  sheildId?: string
+}
+
+export type GuardianLinkedUser = {
+  fullName: string
+  sheildId: string
+  email: string
+  phone: string
+}
+
+export type GuardianDashboard = {
+  guardian: GuardianAccount
+  user: GuardianLinkedUser
+  activeJourney: Journey | null
+}

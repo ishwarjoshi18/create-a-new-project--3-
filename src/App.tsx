@@ -13,6 +13,10 @@ import Assistant from "./pages/Assistant"
 import Profile from "./pages/Profile"
 import History from "./pages/History"
 import Analytics from "./pages/Analytics"
+import Settings from "./pages/Settings"
+import GuardianLogin from "./pages/GuardianLogin"
+import GuardianSignup from "./pages/GuardianSignup"
+import GuardianPortal from "./pages/GuardianPortal"
 
 export default function App() {
   return (
@@ -31,6 +35,12 @@ export default function App() {
       <Route path="/profile" element={<Profile />} />
       <Route path="/history" element={<History />} />
       <Route path="/analytics" element={<Analytics />} />
+      <Route path="/settings" element={<Settings />} />
+
+      {/* Guardian portal — a separate account type with its own session. */}
+      <Route path="/guardian/login" element={<GuardianLogin />} />
+      <Route path="/guardian/signup" element={<GuardianSignup />} />
+      <Route path="/guardian/portal" element={<GuardianPortal />} />
     </Routes>
   )
 }

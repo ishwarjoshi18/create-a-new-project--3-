@@ -1,0 +1,697 @@
+import { useEffect, useState } from "react"
+import { useNavigate } from "react-router-dom"
+import {
+  ShieldCheck,
+  Users,
+  Radar,
+  Siren,
+  Phone,
+  Mail,
+  MapPin,
+  Flag,
+  Clock,
+  Route as RouteIcon,
+  CheckCircle2,
+  LogOut,
+  RefreshCw,
+  HeartHandshake,
+  CircleDot,
+} from "lucide-react"
+
+import { Particles } from "@/components/sheild/particles"
+import { CardSkeleton, ErrorState, PageLoader } from "@/components/sheild/states"
+import { TravelModeBadge } from "@/components/sheild/travel-mode"
+import {
+  MapView,
+  MapLegend,
+  pointMarker,
+  nearbyMarkers,
+  type MapMarker,
+} from "@/components/sheild/map-view"
+import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
+import { api } from "@/lib/api"
+import {
+  clearGuardianAuth,
+  getGuardian,
+  isGuardianAuthenticated,
+} from "@/lib/auth"
+import { useAsync } from "@/lib/hooks"
+import { distanceBetween, formatDistance } from "@/lib/geo"
+
+// The guardian dashboard is polled so an SOS appears without a manual refresh.
+const REFRESH_MS = 20000
+
+export default function GuardianPortalPage() {
+  const navigate = useNavigate()
+  const [ready, setReady] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+
+  const guardian = getGuardian()
+
+  useEffect(() => {
+    if (!isGuardianAuthenticated()) {
+      navigate("/guardian/login", { replace: true })
+      return
+    }
+    setReady(true)
+  }, [navigate])
+
+  const guardianId = guardian?.guardianId
+
+  const { data, loading, error, reload, setData } = useAsync(
+    () =>
+      guardianId
+        ? api.getGuardianDashboard(guardianId)
+        : Promise.resolve(null),
+    { enabled: ready && !!guardianId },
+  )
+
+  // Quiet poll: never flashes the skeleton over live journey data.
+  useEffect(() => {
+    if (!ready || !guardianId) return
+    const id = setInterval(() => {
+      api
+        .getGuardianDashboard(guardianId)
+        .then((fresh) => setData(fresh))
+        .catch(() => {
+          /* transient: the next tick retries */
+        })
+      setNow(Date.now())
+    }, REFRESH_MS)
+    return () => clearInterval(id)
+  }, [ready, guardianId, setData])
+
+  function handleLogout() {
+    clearGuardianAuth()
+    navigate("/guardian/login", { replace: true })
+  }
+
+  if (!ready) return <PageLoader />
+
+  const journey = data?.activeJourney ?? null
+  const user = data?.user
+  const emergency = journey?.status === "Emergency"
+
+  const totalMeters = journey
+    ? distanceBetween(journey.startLocation, journey.destination)
+    : null
+  const remainingMeters = journey?.currentLocation?.latitude
+    ? distanceBetween(journey.currentLocation, journey.destination)
+    : totalMeters
+  const progress =
+    totalMeters && remainingMeters != null && totalMeters > 0
+      ? Math.max(0, Math.min(100, Math.round((1 - remainingMeters / totalMeters) * 100)))
+      : 0
+
+  const markers: MapMarker[] = journey
+    ? ([
+        pointMarker(journey.startLocation, "start", "Journey start"),
+        pointMarker(journey.destination, "destination", "Destination"),
+        journey.currentLocation?.latitude
+          ? pointMarker(journey.currentLocation, "current", user?.fullName ?? "Live position")
+          : null,
+        ...nearbyMarkers(
+          emergency
+            ? [
+                { kind: "police", places: (journey.nearbyPolice ?? []).slice(0, 1) },
+                { kind: "hospital", places: (journey.nearbyHospitals ?? []).slice(0, 1) },
+              ]
+            : [],
+        ),
+      ].filter(Boolean) as MapMarker[])
+    : []
+
+  return (
+    <div
+      className={`relative isolate min-h-screen overflow-x-hidden ${
+        emergency ? "bg-[#170a17]" : "bg-background"
+      }`}
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+      >
+        <div
+          className={`absolute -left-32 -top-24 size-[34rem] animate-aurora rounded-full blur-3xl ${
+            emergency
+              ? "bg-[radial-gradient(circle,rgba(244,63,94,0.35),transparent_60%)]"
+              : "bg-[radial-gradient(circle,rgba(168,85,247,0.35),transparent_60%)]"
+          }`}
+        />
+        <div
+          className="absolute -right-32 top-20 size-[30rem] animate-aurora rounded-full bg-[radial-gradient(circle,rgba(236,72,153,0.28),transparent_60%)] blur-3xl"
+          style={{ animationDelay: "5s" }}
+        />
+      </div>
+      <Particles count={12} />
+
+      <main className="px-4 py-8 sm:px-6">
+        <div className="mx-auto max-w-6xl">
+          {/* Header */}
+          <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl glass px-5 py-4">
+            <div className="flex items-center gap-3">
+              <span className="flex size-10 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#A855F7,#EC4899)] shadow-[0_0_24px_-6px_rgba(168,85,247,0.95)]">
+                <HeartHandshake className="size-5 text-white" />
+              </span>
+              <div>
+                <p className="text-lg font-semibold tracking-tight">
+                  Guardian portal
+                </p>
+                <p className="font-mono text-xs text-muted-foreground">
+                  {guardian?.guardianId}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={reload}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 rounded-full border border-secondary/40 bg-secondary/5 px-3.5 py-2 text-xs font-medium text-secondary transition-colors hover:bg-secondary/15 disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`size-3.5 ${loading ? "animate-spin" : ""}`}
+                />
+                Refresh
+              </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex items-center gap-1.5 rounded-full border border-border px-3.5 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-rose-500/10 hover:text-rose-200"
+              >
+                <LogOut className="size-3.5" />
+                Sign out
+              </button>
+            </div>
+          </header>
+
+          {/* Emergency banner */}
+          {emergency && (
+            <div className="mt-4 flex items-start gap-3 rounded-2xl border border-rose-500/50 bg-rose-500/10 p-4">
+              <span className="relative mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/20">
+                <span className="absolute inset-0 animate-pulse-ring rounded-xl bg-rose-500/30" />
+                <Siren className="relative size-4 text-rose-300" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-semibold text-rose-100">
+                  {user?.fullName ?? "Your linked user"} has triggered an SOS
+                </p>
+                <p className="mt-0.5 text-xs text-rose-200/80">
+                  Their live location is on the map below. Call them now.
+                </p>
+              </div>
+              {user?.phone && (
+                <a
+                  href={`tel:${user.phone}`}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-rose-500 px-4 py-2 text-xs font-semibold text-white transition-transform hover:scale-105"
+                >
+                  <Phone className="size-3.5" />
+                  Call now
+                </a>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <div className="mt-4">
+              <ErrorState message={error} onRetry={reload} />
+            </div>
+          )}
+
+          {/* Stats */}
+          <section className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Stat
+              icon={<Users className="size-4" />}
+              label="Connected users"
+              value={user ? "1" : "0"}
+              loading={loading && !data}
+            />
+            <Stat
+              icon={<Radar className="size-4" />}
+              label="Active journeys"
+              value={journey ? "1" : "0"}
+              loading={loading && !data}
+            />
+            <Stat
+              icon={<CircleDot className="size-4" />}
+              label="Live status"
+              value={emergency ? "Emergency" : journey ? "Travelling" : "Idle"}
+              valueClass={
+                emergency
+                  ? "text-rose-300"
+                  : journey
+                    ? "text-secondary"
+                    : undefined
+              }
+              loading={loading && !data}
+            />
+            <Stat
+              icon={<ShieldCheck className="size-4" />}
+              label="Your relation"
+              value={guardian?.relation ?? "—"}
+              loading={false}
+            />
+          </section>
+
+          {loading && !data ? (
+            <div className="mt-4 grid gap-4 lg:grid-cols-3">
+              <CardSkeleton className="h-72 lg:col-span-2" />
+              <CardSkeleton className="h-72" />
+            </div>
+          ) : (
+            <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+              {/* Journey / map */}
+              <div className="space-y-4">
+                {journey ? (
+                  <>
+                    <div className="overflow-hidden rounded-2xl glass">
+                      <div className="h-[42vh] min-h-[280px] w-full">
+                        <MapView
+                          markers={markers}
+                          polyline={journey.polyline}
+                          emergency={emergency}
+                          className="h-full w-full"
+                        />
+                      </div>
+                      <div className="border-t border-border/60 px-4 py-2.5">
+                        <MapLegend
+                          kinds={
+                            emergency
+                              ? ["start", "destination", "current", "police", "hospital"]
+                              : ["start", "destination", "current"]
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    {/* Journey timeline */}
+                    <div className="rounded-2xl glass p-5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                          Journey timeline
+                        </h2>
+                        <div className="flex items-center gap-2">
+                          <TravelModeBadge mode={journey.travelMode} />
+                          <RiskBadge risk={journey.riskLevel} />
+                        </div>
+                      </div>
+
+                      <div className="mt-4">
+                        <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
+                          <span>Progress</span>
+                          <span>{progress}%</span>
+                        </div>
+                        <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted/40">
+                          <div
+                            className={`h-full rounded-full transition-all duration-700 ${
+                              emergency
+                                ? "bg-[linear-gradient(90deg,#F43F5E,#EC4899)]"
+                                : "bg-[linear-gradient(90deg,#A855F7,#EC4899)]"
+                            }`}
+                            style={{ width: `${progress}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      <ol className="mt-5 space-y-4">
+                        <TimelineStep
+                          icon={<MapPin className="size-3.5" />}
+                          title="Departed"
+                          detail={journey.startLocation?.address}
+                          time={formatTime(journey.startedAt)}
+                          done
+                        />
+                        <TimelineStep
+                          icon={<Radar className="size-3.5" />}
+                          title={
+                            journey.currentLocation?.address
+                              ? "Last known location"
+                              : "Awaiting first location"
+                          }
+                          detail={journey.currentLocation?.address}
+                          time={
+                            journey.updatedAt ? formatTime(journey.updatedAt) : undefined
+                          }
+                          done={!!journey.currentLocation?.latitude}
+                          active
+                        />
+                        {emergency && (
+                          <TimelineStep
+                            icon={<Siren className="size-3.5" />}
+                            title="Emergency SOS triggered"
+                            detail="Guardians alerted"
+                            time={
+                              journey.emergencyTime
+                                ? formatTime(journey.emergencyTime)
+                                : undefined
+                            }
+                            done
+                            danger
+                          />
+                        )}
+                        <TimelineStep
+                          icon={<Flag className="size-3.5" />}
+                          title="Destination"
+                          detail={journey.destination?.address}
+                          done={false}
+                        />
+                      </ol>
+
+                      <div className="mt-5 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-4 sm:grid-cols-4">
+                        <Metric
+                          icon={<RouteIcon className="size-3.5" />}
+                          label="Distance"
+                          value={journey.routeDistance || "—"}
+                        />
+                        <Metric
+                          icon={<Clock className="size-3.5" />}
+                          label="Est. time"
+                          value={journey.estimatedDuration || "—"}
+                        />
+                        <Metric
+                          icon={<Flag className="size-3.5" />}
+                          label="Remaining"
+                          value={
+                            remainingMeters != null
+                              ? formatDistance(remainingMeters)
+                              : "—"
+                          }
+                        />
+                        <Metric
+                          icon={<ShieldCheck className="size-3.5" />}
+                          label="Safety"
+                          value={
+                            journey.safetyScore ? `${journey.safetyScore}/100` : "—"
+                          }
+                          valueClass={riskTone(journey.riskLevel).text}
+                        />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-2xl glass p-8 text-center">
+                    <span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-emerald-500/15 ring-1 ring-emerald-500/40">
+                      <CheckCircle2 className="size-7 text-emerald-300" />
+                    </span>
+                    <h2 className="mt-4 text-lg font-semibold tracking-tight">
+                      No active journey
+                    </h2>
+                    <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-muted-foreground">
+                      {user?.fullName ?? "The person you protect"} isn&apos;t
+                      travelling right now. You&apos;ll see their live route here
+                      the moment a journey starts, and you&apos;ll be alerted
+                      instantly if they trigger an SOS.
+                    </p>
+                    <p className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/30">
+                      <CheckCircle2 className="size-3.5" />
+                      Safe · last checked {formatTime(new Date(now).toISOString())}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Linked user */}
+              <div className="space-y-4">
+                <section className="rounded-2xl glass p-5">
+                  <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                    Linked user
+                  </h2>
+
+                  {user ? (
+                    <div className="mt-4">
+                      <div className="flex items-center gap-3">
+                        <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-[linear-gradient(135deg,#A855F7,#EC4899)] text-base font-semibold text-white">
+                          {initialsOf(user.fullName)}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold tracking-tight">
+                            {user.fullName}
+                          </p>
+                          <p className="font-mono text-xs text-muted-foreground">
+                            {user.sheildId}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 space-y-2">
+                        <ContactRow
+                          icon={<Phone className="size-3.5" />}
+                          value={user.phone}
+                          href={`tel:${user.phone}`}
+                        />
+                        <ContactRow
+                          icon={<Mail className="size-3.5" />}
+                          value={user.email}
+                          href={`mailto:${user.email}`}
+                        />
+                      </div>
+
+                      <div className="mt-4 rounded-xl border border-border bg-input/25 p-3">
+                        <p className="text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+                          Safe arrival status
+                        </p>
+                        <p
+                          className={`mt-1 flex items-center gap-1.5 text-sm font-semibold ${
+                            emergency
+                              ? "text-rose-300"
+                              : journey
+                                ? "text-secondary"
+                                : "text-emerald-300"
+                          }`}
+                        >
+                          {emergency ? (
+                            <>
+                              <Siren className="size-4" />
+                              Emergency in progress
+                            </>
+                          ) : journey ? (
+                            <>
+                              <Radar className="size-4" />
+                              Journey in progress
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 className="size-4" />
+                              Arrived safely
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      {user.phone && (
+                        <a
+                          href={`tel:${user.phone}`}
+                          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3 text-sm font-semibold text-white shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-transform hover:scale-[1.02]"
+                        >
+                          <Phone className="size-4" />
+                          Call {user.fullName.split(" ")[0]}
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <p className="mt-3 text-sm text-muted-foreground">
+                      No linked user found for this guardian account.
+                    </p>
+                  )}
+                </section>
+
+                {/* Guardian profile */}
+                <section className="rounded-2xl glass p-5">
+                  <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                    Your guardian profile
+                  </h2>
+                  <dl className="mt-3 space-y-2.5 text-sm">
+                    <Row label="Name" value={guardian?.guardianName ?? "—"} />
+                    <Row label="Guardian ID" value={guardian?.guardianId ?? "—"} mono />
+                    <Row label="Relation" value={guardian?.relation ?? "—"} />
+                    <Row
+                      label="Protecting"
+                      value={user?.sheildId ?? guardian?.sheildId ?? "—"}
+                      mono
+                    />
+                  </dl>
+                  <p className="mt-3 text-[0.7rem] leading-relaxed text-muted-foreground">
+                    Each guardian account protects one SHEild user. To watch over
+                    someone else, they can add you from their Guardian Circle.
+                  </p>
+                </section>
+              </div>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  )
+}
+
+function initialsOf(name: string) {
+  return name
+    .split(" ")
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join("")
+}
+
+function formatTime(iso?: string) {
+  if (!iso) return undefined
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return undefined
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+}
+
+function Stat({
+  icon,
+  label,
+  value,
+  valueClass,
+  loading,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  valueClass?: string
+  loading: boolean
+}) {
+  return (
+    <div className="rounded-2xl glass p-4">
+      <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <span className="text-secondary">{icon}</span>
+        {label}
+      </span>
+      {loading ? (
+        <div className="mt-2.5 h-6 w-14 animate-pulse rounded-md bg-muted/40" />
+      ) : (
+        <p
+          className={`mt-1.5 truncate text-xl font-semibold tracking-tight text-foreground ${
+            valueClass ?? ""
+          }`}
+        >
+          {value}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function TimelineStep({
+  icon,
+  title,
+  detail,
+  time,
+  done,
+  active,
+  danger,
+}: {
+  icon: React.ReactNode
+  title: string
+  detail?: string
+  time?: string
+  done: boolean
+  active?: boolean
+  danger?: boolean
+}) {
+  return (
+    <li className="relative flex gap-3 pl-1">
+      <span
+        className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full ring-1 ${
+          danger
+            ? "bg-rose-500/20 text-rose-300 ring-rose-500/50"
+            : done
+              ? "bg-primary/20 text-secondary ring-primary/50"
+              : "bg-muted/30 text-muted-foreground ring-border"
+        }`}
+      >
+        {active && (
+          <span className="absolute inset-0 size-7 animate-pulse-ring rounded-full bg-secondary/25" />
+        )}
+        <span className="relative">{icon}</span>
+      </span>
+      <div className="min-w-0 flex-1 pb-1">
+        <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+          {title}
+          {time && (
+            <span className="text-[0.7rem] font-normal text-muted-foreground">
+              {time}
+            </span>
+          )}
+        </p>
+        {detail && (
+          <p className="truncate text-xs text-muted-foreground">{detail}</p>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function Metric({
+  icon,
+  label,
+  value,
+  valueClass,
+}: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  valueClass?: string
+}) {
+  return (
+    <div className="min-w-0">
+      <span className="flex items-center gap-1 text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+        <span className="text-secondary">{icon}</span>
+        {label}
+      </span>
+      <span
+        className={`mt-0.5 block truncate text-sm font-semibold text-foreground ${
+          valueClass ?? ""
+        }`}
+      >
+        {value}
+      </span>
+    </div>
+  )
+}
+
+function ContactRow({
+  icon,
+  value,
+  href,
+}: {
+  icon: React.ReactNode
+  value: string
+  href: string
+}) {
+  return (
+    <a
+      href={href}
+      className="flex items-center gap-2.5 rounded-xl border border-border bg-input/25 px-3 py-2.5 text-sm text-foreground transition-colors hover:border-secondary/40 hover:bg-input/40"
+    >
+      <span className="shrink-0 text-secondary">{icon}</span>
+      <span className="truncate">{value}</span>
+    </a>
+  )
+}
+
+function Row({
+  label,
+  value,
+  mono,
+}: {
+  label: string
+  value: string
+  mono?: boolean
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <dt className="text-muted-foreground">{label}</dt>
+      <dd
+        className={`truncate text-right font-medium text-foreground ${
+          mono ? "font-mono text-xs" : ""
+        }`}
+      >
+        {value}
+      </dd>
+    </div>
+  )
+}

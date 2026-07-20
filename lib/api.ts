@@ -4,13 +4,15 @@
 // response unwrapping and error normalisation. Pages never call fetch()
 // directly, so loading and error handling stay consistent everywhere.
 
-import { clearAuth, getToken } from "./auth"
+import { clearAuth, clearGuardianAuth, getGuardianToken, getToken } from "./auth"
 import type {
   AiInsight,
   AiJourneySummary,
   AiMeta,
   AssistantReply,
   Guardian,
+  GuardianAccount,
+  GuardianDashboard,
   Journey,
   JourneyRiskAnalysis,
   LocationPoint,
@@ -54,18 +56,21 @@ type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "DELETE"
   body?: unknown
   auth?: boolean
+  // Which session signs the request. Guardians hold a separate token issued by
+  // /api/guardian/login, so guardian-only endpoints must not send the user's.
+  role?: "user" | "guardian"
 }
 
 async function request<T>(
   path: string,
-  { method = "GET", body, auth = false }: RequestOptions = {},
+  { method = "GET", body, auth = false, role = "user" }: RequestOptions = {},
 ): Promise<T> {
   const headers: Record<string, string> = {}
 
   if (body !== undefined) headers["Content-Type"] = "application/json"
 
   if (auth) {
-    const token = getToken()
+    const token = role === "guardian" ? getGuardianToken() : getToken()
     if (token) headers.Authorization = `Bearer ${token}`
   }
 
@@ -87,7 +92,10 @@ async function request<T>(
 
   if (!response.ok || payload?.success === false) {
     // An expired or invalid token means the stored session is useless.
-    if (response.status === 401 && auth) clearAuth()
+    if (response.status === 401 && auth) {
+      if (role === "guardian") clearGuardianAuth()
+      else clearAuth()
+    }
 
     throw new ApiError(
       payload?.message || "Something went wrong. Please try again.",
@@ -294,10 +302,24 @@ export const api = {
     password: string
     relation: string
   }) =>
-    request<{ guardian: { guardianId: string; guardianName: string } }>(
-      "/api/guardian/signup",
+    request<{ guardian: GuardianAccount }>("/api/guardian/signup", {
+      method: "POST",
+      body: input,
+    }),
+
+  // Guardians sign in with phone + password and receive their own token.
+  guardianLogin: (input: { phone: string; password: string }) =>
+    request<{ token: string; guardian: GuardianAccount }>(
+      "/api/guardian/login",
       { method: "POST", body: input },
     ),
+
+  // A guardian may only read their own dashboard; the backend enforces it.
+  getGuardianDashboard: (guardianId: string) =>
+    request<GuardianDashboard>(`/api/guardian/dashboard/${guardianId}`, {
+      auth: true,
+      role: "guardian",
+    }),
 }
 
 // Turns any thrown value into a message safe to render.

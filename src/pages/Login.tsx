@@ -1,32 +1,24 @@
 import { useNavigate, Link } from "react-router-dom"
 import { useState } from "react"
-import { ArrowRight, Mail, Phone, Lock, Eye, EyeOff, Loader2 } from "lucide-react"
+import { ArrowRight, Mail, Lock, Eye, EyeOff, Loader2, Info } from "lucide-react"
 import { AuthShell } from "@/components/sheild/auth-shell"
-import { sendOtp, type AuthMethod } from "@/lib/otp"
+import { RoleToggle } from "@/components/sheild/role-toggle"
+import { sendOtp } from "@/lib/otp"
 import { api, toErrorMessage } from "@/lib/api"
 import { saveSession } from "@/lib/auth"
 
 export default function LoginPage() {
   const navigate = useNavigate()
-  // Defaults to email: the backend authenticates users by email address.
-  const [method, setMethod] = useState<AuthMethod>("email")
   const [contact, setContact] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
     setError("")
-
-    // The backend has no phone sign-in for users, only for guardians.
-    if (method === "phone") {
-      setError(
-        "Phone login isn't available yet. Please sign in with your email address.",
-      )
-      return
-    }
 
     const email = contact.trim().toLowerCase()
 
@@ -64,7 +56,9 @@ export default function LoginPage() {
   return (
     <AuthShell badge="Welcome back to SHEild">
       <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
-        <h1 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+        <RoleToggle role="user" mode="login" />
+
+        <h1 className="mt-6 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
           Log in to{" "}
           <span className="bg-[linear-gradient(120deg,#C084FC,#EC4899)] bg-clip-text text-transparent">
             SHEild
@@ -75,52 +69,19 @@ export default function LoginPage() {
           confirm it&apos;s really you.
         </p>
 
-        {/* Method toggle */}
-        <div className="mt-6 grid grid-cols-2 gap-1 rounded-full glass p-1">
-          {(["phone", "email"] as AuthMethod[]).map((m) => (
-            <button
-              key={m}
-              type="button"
-              onClick={() => {
-                setMethod(m)
-                setContact("")
-                setError("")
-              }}
-              className={`flex items-center justify-center gap-2 rounded-full px-4 py-2 text-sm font-medium capitalize transition-colors ${
-                method === m
-                  ? "bg-primary text-primary-foreground shadow-[0_0_20px_-6px_rgba(168,85,247,0.9)]"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {m === "phone" ? (
-                <Phone className="size-4" />
-              ) : (
-                <Mail className="size-4" />
-              )}
-              {m}
-            </button>
-          ))}
-        </div>
-
         <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted-foreground">
-              {method === "phone" ? "Phone number" : "Email address"}
+              Email address
             </span>
             <span className="flex items-center gap-3 rounded-xl border border-input bg-white/[0.03] px-4 py-3 transition-colors focus-within:border-primary/60 focus-within:bg-primary/5">
-              {method === "phone" ? (
-                <Phone className="size-4 text-muted-foreground" />
-              ) : (
-                <Mail className="size-4 text-muted-foreground" />
-              )}
+              <Mail className="size-4 text-muted-foreground" />
               <input
-                type={method === "phone" ? "tel" : "email"}
+                type="email"
                 value={contact}
                 onChange={(e) => setContact(e.target.value)}
-                placeholder={
-                  method === "phone" ? "+91 98765 43210" : "you@example.com"
-                }
-                autoComplete={method === "phone" ? "tel" : "email"}
+                placeholder="you@example.com"
+                autoComplete="email"
                 className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
               />
             </span>
@@ -156,13 +117,25 @@ export default function LoginPage() {
           </label>
 
           <div className="flex justify-end">
-            <Link
-              to="/login"
+            <button
+              type="button"
+              onClick={() =>
+                setNotice(
+                  "Password reset is coming soon. For now, contact support to recover your account.",
+                )
+              }
               className="text-xs font-medium text-secondary transition-colors hover:text-foreground"
             >
               Forgot password?
-            </Link>
+            </button>
           </div>
+
+          {notice && (
+            <p className="flex items-start gap-2 rounded-xl border border-border bg-input/25 p-3 text-xs leading-relaxed text-muted-foreground">
+              <Info className="mt-0.5 size-3.5 shrink-0 text-secondary" />
+              {notice}
+            </p>
+          )}
 
           {error && (
             <p className="text-sm text-destructive" role="alert">
@@ -196,12 +169,20 @@ export default function LoginPage() {
           <span className="h-px flex-1 bg-border" />
         </div>
 
+        {/* Social sign-in has no backend route yet, so it states that plainly
+            rather than silently doing nothing when clicked. */}
         <button
           type="button"
-          className="inline-flex w-full items-center justify-center gap-3 rounded-full border border-input bg-white/[0.03] px-6 py-3 text-sm font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-primary/5"
+          onClick={() =>
+            setNotice("Google sign-in is coming soon. Please use your email and password.")
+          }
+          className="inline-flex w-full items-center justify-center gap-3 rounded-full border border-input bg-white/[0.03] px-6 py-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
         >
           <GoogleIcon className="size-4" />
           Continue with Google
+          <span className="rounded-full bg-secondary/15 px-2 py-0.5 text-[0.6rem] font-semibold uppercase tracking-wide text-secondary">
+            Soon
+          </span>
         </button>
 
         <p className="mt-6 text-center text-sm text-muted-foreground">

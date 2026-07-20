@@ -20,6 +20,7 @@ import {
   LogOut,
   Menu,
   X,
+  SlidersHorizontal,
 } from "lucide-react"
 
 import { clearAuth, getUser } from "@/lib/auth"
@@ -84,6 +85,11 @@ const GROUPS: NavGroup[] = [
         label: "Analytics",
         href: "/analytics",
         icon: <BarChart3 className="size-[1.15rem]" />,
+      },
+      {
+        label: "Settings",
+        href: "/settings",
+        icon: <SlidersHorizontal className="size-[1.15rem]" />,
       },
     ],
   },

@@ -9,11 +9,14 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  ShieldCheck,
 } from "lucide-react"
 import { AuthShell } from "@/components/sheild/auth-shell"
+import { RoleToggle, IdCallout } from "@/components/sheild/role-toggle"
 import { sendOtp } from "@/lib/otp"
 import { api, toErrorMessage } from "@/lib/api"
 import { saveSession } from "@/lib/auth"
+import type { User as SheildUser } from "@/lib/types"
 
 // The backend stores phone numbers as exactly 10 digits, so "+91 98765 43210"
 // and "09876543210" are normalised before they are sent.
@@ -34,6 +37,10 @@ export default function SignUpPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  // Holds the new account so the SHEild ID can be shown before verification.
+  const [created, setCreated] = useState<{ user: SheildUser; code: string } | null>(
+    null,
+  )
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -89,17 +96,62 @@ export default function SignUpPage() {
         name: user.fullName,
       })
 
-      navigate(`/verify?${new URLSearchParams({ demo: code }).toString()}`)
+      // Show the SHEild ID first — guardians need it to link, and this is the
+      // only moment it is presented prominently.
+      setCreated({ user, code })
+      setLoading(false)
     } catch (err) {
       setError(toErrorMessage(err))
       setLoading(false)
     }
   }
 
+  if (created) {
+    return (
+      <AuthShell badge="Account created">
+        <div className="relative w-full max-w-md animate-pop-in overflow-hidden rounded-[1.75rem] glass p-7 text-center shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
+          <span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#A855F7,#EC4899)] shadow-[0_0_30px_-6px_rgba(168,85,247,0.95)]">
+            <ShieldCheck className="size-7 text-white" />
+          </span>
+
+          <h1 className="mt-5 text-2xl font-semibold tracking-tight">
+            Welcome, {created.user.fullName.split(" ")[0]}
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+            Your SHEild account is ready. One more step to verify it&apos;s you.
+          </p>
+
+          <div className="mt-6">
+            <IdCallout
+              id={created.user.sheildId}
+              label="Your SHEild ID"
+              caption="Share this with people you trust — they use it to register as your guardian and receive your live location."
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              navigate(
+                `/verify?${new URLSearchParams({ demo: created.code }).toString()}`,
+              )
+            }
+            className="group mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-medium text-primary-foreground shadow-[0_0_30px_-6px_rgba(168,85,247,0.9)] transition-transform duration-300 hover:scale-[1.02]"
+          >
+            Verify my account
+            <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
+          </button>
+        </div>
+      </AuthShell>
+    )
+  }
+
   return (
     <AuthShell badge="Create your SHEild account">
       <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
-        <h1 className="text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
+        <RoleToggle role="user" mode="signup" />
+
+        <h1 className="mt-6 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
           Join the{" "}
           <span className="bg-[linear-gradient(120deg,#C084FC,#EC4899)] bg-clip-text text-transparent">
             Circle
