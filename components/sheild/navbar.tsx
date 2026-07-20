@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import { LogIn, Menu, ShieldCheck, UserPlus, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { LayoutDashboard, LogIn, Menu, ShieldCheck, UserPlus, X } from 'lucide-react'
+import { isAuthenticated } from '@/lib/auth'
 import { cn } from '@/lib/utils'
 
 const links = [
@@ -13,6 +15,10 @@ const links = [
 export function Navbar() {
   const [scrolled, setScrolled] = useState(false)
   const [open, setOpen] = useState(false)
+  // Read once on mount: a signed-in visitor should not be asked to sign up.
+  const [signedIn, setSignedIn] = useState(false)
+
+  useEffect(() => setSignedIn(isAuthenticated()), [])
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24)
@@ -54,20 +60,32 @@ export function Navbar() {
         </ul>
 
         <div className="flex items-center gap-2">
-          <a
-            href="/login"
-            className="hidden items-center gap-2 rounded-full border border-primary/40 bg-transparent px-5 py-2.5 text-sm font-medium text-foreground transition-all duration-300 hover:border-primary/70 hover:bg-primary/10 hover:shadow-[0_0_24px_-4px_rgba(168,85,247,0.7)] sm:inline-flex"
-          >
-            <LogIn className="size-4" />
-            Login
-          </a>
-          <a
-            href="/signup"
-            className="hidden items-center gap-2 rounded-full bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-2.5 text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-105 hover:shadow-[0_0_32px_-4px_rgba(236,72,153,0.9)] sm:inline-flex"
-          >
-            <UserPlus className="size-4" />
-            Sign Up
-          </a>
+          {signedIn ? (
+            <Link
+              to="/dashboard"
+              className="hidden items-center gap-2 rounded-full bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-2.5 text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-105 sm:inline-flex"
+            >
+              <LayoutDashboard className="size-4" />
+              Dashboard
+            </Link>
+          ) : (
+            <>
+              <Link
+                to="/login"
+                className="hidden items-center gap-2 rounded-full border border-primary/40 bg-transparent px-5 py-2.5 text-sm font-medium text-foreground transition-all duration-300 hover:border-primary/70 hover:bg-primary/10 hover:shadow-[0_0_24px_-4px_rgba(168,85,247,0.7)] sm:inline-flex"
+              >
+                <LogIn className="size-4" />
+                Login
+              </Link>
+              <Link
+                to="/signup"
+                className="hidden items-center gap-2 rounded-full bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-2.5 text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-105 hover:shadow-[0_0_32px_-4px_rgba(236,72,153,0.9)] sm:inline-flex"
+              >
+                <UserPlus className="size-4" />
+                Sign Up
+              </Link>
+            </>
+          )}
           <button
             type="button"
             aria-label={open ? 'Close menu' : 'Open menu'}
@@ -111,26 +129,41 @@ export function Navbar() {
                   </a>
                 </li>
               ))}
-              <li className="mt-2 border-t border-white/10 pt-3">
-                <a
-                  href="/login"
-                  onClick={() => setOpen(false)}
-                  className="flex items-center justify-center gap-2 rounded-xl border border-primary/40 bg-transparent px-4 py-3 text-center text-sm font-medium text-foreground transition-colors hover:bg-primary/10"
-                >
-                  <LogIn className="size-4" />
-                  Login
-                </a>
-              </li>
-              <li>
-                <a
-                  href="/signup"
-                  onClick={() => setOpen(false)}
-                  className="flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-4 py-3 text-center text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)]"
-                >
-                  <UserPlus className="size-4" />
-                  Sign Up
-                </a>
-              </li>
+              {signedIn ? (
+                <li className="mt-2 border-t border-white/10 pt-3">
+                  <Link
+                    to="/dashboard"
+                    onClick={() => setOpen(false)}
+                    className="flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-4 py-3 text-center text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)]"
+                  >
+                    <LayoutDashboard className="size-4" />
+                    Go to Dashboard
+                  </Link>
+                </li>
+              ) : (
+                <>
+                  <li className="mt-2 border-t border-white/10 pt-3">
+                    <Link
+                      to="/login"
+                      onClick={() => setOpen(false)}
+                      className="flex items-center justify-center gap-2 rounded-xl border border-primary/40 bg-transparent px-4 py-3 text-center text-sm font-medium text-foreground transition-colors hover:bg-primary/10"
+                    >
+                      <LogIn className="size-4" />
+                      Login
+                    </Link>
+                  </li>
+                  <li>
+                    <Link
+                      to="/signup"
+                      onClick={() => setOpen(false)}
+                      className="flex items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-4 py-3 text-center text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)]"
+                    >
+                      <UserPlus className="size-4" />
+                      Sign Up
+                    </Link>
+                  </li>
+                </>
+              )}
             </ul>
           </div>
         </>

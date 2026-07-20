@@ -1,388 +1,666 @@
+import { useMemo, useState } from "react"
+import { useNavigate } from "react-router-dom"
 import {
   BarChart3,
   ShieldCheck,
   Flame,
   Award,
-  Siren,
   TrendingUp,
+  Siren,
+  Route as RouteIcon,
+  Clock,
+  Users,
   CheckCircle2,
-  Trophy,
-  Navigation,
-  PieChart,
+  Sparkles,
 } from "lucide-react"
-import { AppPage } from "@/components/sheild/app-page"
-import {
-  CardSkeleton,
-  EmptyState,
-  ErrorState,
-  PageLoader,
-} from "@/components/sheild/states"
+
+import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
+import { Particles } from "@/components/sheild/particles"
+import { CardSkeleton, ErrorState, PageLoader } from "@/components/sheild/states"
+import { AiCard } from "@/components/sheild/ai-card"
 import { TravelModeIcon } from "@/components/sheild/travel-mode"
+import { Counter } from "@/components/sheild/counter"
 import { api } from "@/lib/api"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
-import { formatDistance } from "@/lib/geo"
-import type { MonthlyAnalytics, WeeklyAnalytics } from "@/lib/types"
+import { formatDistance, formatDuration } from "@/lib/geo"
+import type {
+  MonthlyAnalytics,
+  TravelMode,
+  TrendPoint,
+  WeeklyAnalytics,
+} from "@/lib/types"
 
-type AnalyticsData = {
-  weekly: WeeklyAnalytics
-  monthly: MonthlyAnalytics
-}
+type Range = "week" | "month"
 
 export default function AnalyticsPage() {
+  const navigate = useNavigate()
   const { ready } = useRequireAuth()
+  const [range, setRange] = useState<Range>("month")
 
-  const { data, loading, error, reload } = useAsync<AnalyticsData>(async () => {
-    const [{ analytics: weekly }, { analytics: monthly }] = await Promise.all([
-      api.getWeeklyAnalytics(),
-      api.getMonthlyAnalytics(),
-    ])
-    return { weekly, monthly }
-  }, { enabled: ready })
+  // Loaded independently so one failing endpoint cannot blank the page —
+  // the previous Promise.all meant either failure lost both.
+  const weekly = useAsync(
+    () => api.getWeeklyAnalytics().then((r) => r.analytics),
+    { enabled: ready },
+  )
+  const monthly = useAsync(
+    () => api.getMonthlyAnalytics().then((r) => r.analytics),
+    { enabled: ready },
+  )
 
   if (!ready) return <PageLoader />
 
+  const w = weekly.data
+  const m = monthly.data
+  const loading = weekly.loading || monthly.loading
+  const bothFailed = !!weekly.error && !!monthly.error
+
   return (
-    <AppPage
-      title="Safety Analytics"
-      subtitle="Your trust score, streaks and journey trends over time."
-      icon={<BarChart3 className="size-6 text-secondary" />}
-    >
-      {loading && !data ? (
-        <div className="space-y-4">
-          <CardSkeleton className="h-28" />
-          <CardSkeleton className="h-48" />
-          <CardSkeleton className="h-48" />
-        </div>
-      ) : error ? (
-        <ErrorState message={error} onRetry={reload} />
-      ) : data ? (
-        <div className="space-y-5">
-          {/* Headline stats */}
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <StatTile
-              icon={<ShieldCheck className="size-4 text-secondary" />}
-              value={String(data.weekly.trustScore)}
-              label="Trust score"
-            />
-            <StatTile
-              icon={<Award className="size-4 text-secondary" />}
-              value={data.weekly.safetyLevel}
-              label="Safety level"
-            />
-            <StatTile
-              icon={<Flame className="size-4 text-secondary" />}
-              value={String(data.weekly.currentStreak)}
-              label="Current streak"
-            />
-            <StatTile
-              icon={<Trophy className="size-4 text-secondary" />}
-              value={String(data.weekly.longestStreak)}
-              label="Longest streak"
-            />
-          </section>
+    <div className="relative isolate min-h-screen overflow-x-hidden bg-background">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+      >
+        <div className="absolute -left-32 -top-24 size-[34rem] animate-aurora rounded-full bg-[radial-gradient(circle,rgba(168,85,247,0.3),transparent_60%)] blur-3xl" />
+      </div>
+      <Particles count={10} />
 
-          {/* This week */}
-          <section className="rounded-2xl glass p-6">
-            <h2 className="flex items-center gap-2 font-semibold tracking-tight">
-              <TrendingUp className="size-4 text-secondary" />
-              This week
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Last {data.weekly.period.days} days
-            </p>
+      <Sidebar />
 
-            <div className="mt-4 grid gap-4 sm:grid-cols-3">
-              <Metric
-                label="Safe journeys"
-                value={String(data.weekly.safeJourneysThisWeek)}
-                icon={<CheckCircle2 className="size-3.5 text-secondary" />}
-              />
-              <Metric
-                label="Emergencies"
-                value={String(data.weekly.emergencyCount)}
-                icon={<Siren className="size-3.5 text-secondary" />}
-              />
-              <Metric
-                label="Day streak"
-                value={String(data.weekly.currentDayStreak)}
-                icon={<Flame className="size-3.5 text-secondary" />}
-              />
+      <main className={`px-4 pb-14 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
+        <div className="mx-auto max-w-6xl">
+          <header className="flex flex-wrap items-end justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/15 ring-1 ring-primary/40">
+                <BarChart3 className="size-5 text-secondary" />
+              </span>
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
+                  Safety analytics
+                </h1>
+                <p className="text-sm text-muted-foreground">
+                  How your travel habits are trending.
+                </p>
+              </div>
             </div>
 
-            <div className="mt-5">
-              <ProgressBar
-                label="Completion rate"
-                percent={data.weekly.completionRate}
+            <div
+              role="tablist"
+              aria-label="Time range"
+              className="flex gap-1 rounded-full glass p-1"
+            >
+              {(["week", "month"] as Range[]).map((r) => (
+                <button
+                  key={r}
+                  role="tab"
+                  aria-selected={range === r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={`rounded-full px-4 py-1.5 text-xs font-semibold transition-all duration-300 ${
+                    range === r
+                      ? "bg-[linear-gradient(120deg,#A855F7,#EC4899)] text-white shadow-[0_0_20px_-8px_rgba(168,85,247,0.95)]"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {r === "week" ? "This week" : "This month"}
+                </button>
+              ))}
+            </div>
+          </header>
+
+          {bothFailed && (
+            <div className="mt-6">
+              <ErrorState
+                message={weekly.error ?? "Couldn't load analytics."}
+                onRetry={() => {
+                  void weekly.reload()
+                  void monthly.reload()
+                }}
               />
             </div>
-          </section>
+          )}
 
-          {/* Monthly trend */}
-          <section className="rounded-2xl glass p-6">
-            <h2 className="flex items-center gap-2 font-semibold tracking-tight">
-              <BarChart3 className="size-4 text-secondary" />
-              Journey trend
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Last {data.monthly.period.days} days
-            </p>
-
-            <TrendChart
-              points={data.monthly.journeyTrend.map((p) => ({
-                date: p.date,
-                value: p.totalJourneys,
-                highlight: p.safeJourneys,
-              }))}
-            />
-
-            <div className="mt-5">
-              <ProgressBar
-                label="Safe journey percentage"
-                percent={data.monthly.safeJourneyPercentage}
-              />
+          {loading && !w && !m ? (
+            <div className="mt-6 space-y-4">
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <CardSkeleton key={i} className="h-24" />
+                ))}
+              </div>
+              <CardSkeleton className="h-64" />
+              <CardSkeleton className="h-48" />
             </div>
-          </section>
+          ) : (
+            <>
+              {/* Headline counters */}
+              <section className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <MetricTile
+                  icon={<ShieldCheck className="size-4" />}
+                  label="Trust score"
+                  value={w?.trustScore ?? m?.trustScore ?? 0}
+                  suffix="/ 100"
+                  accent
+                />
+                <MetricTile
+                  icon={<Flame className="size-4" />}
+                  label="Current streak"
+                  value={w?.currentStreak ?? 0}
+                  suffix={`best ${w?.longestStreak ?? 0}`}
+                />
+                <MetricTile
+                  icon={<CheckCircle2 className="size-4" />}
+                  label="Completion"
+                  value={Math.round(
+                    (range === "week" ? w?.completionRate : m?.completionRate) ?? 0,
+                  )}
+                  suffix="%"
+                />
+                <MetricTile
+                  icon={<Siren className="size-4" />}
+                  label="Emergencies"
+                  value={
+                    range === "week"
+                      ? (w?.emergencyCount ?? 0)
+                      : (m?.summary?.emergencyJourneys ?? 0)
+                  }
+                  suffix={emergencyRateLabel(range, w, m)}
+                  danger={
+                    (range === "week"
+                      ? (w?.emergencyCount ?? 0)
+                      : (m?.summary?.emergencyJourneys ?? 0)) > 0
+                  }
+                />
+              </section>
 
-          {/* Emergency trend */}
-          <section className="rounded-2xl glass p-6">
-            <h2 className="flex items-center gap-2 font-semibold tracking-tight">
-              <Siren className="size-4 text-secondary" />
-              Emergency trend
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {data.monthly.summary.emergencyJourneys} emergenc
-              {data.monthly.summary.emergencyJourneys === 1 ? "y" : "ies"} in the
-              last {data.monthly.period.days} days
-            </p>
+              {/* AI patterns */}
+              <AiCard context="analytics" className="mt-4" />
 
-            <TrendChart
-              tone="danger"
-              points={data.monthly.emergencyTrend.map((p) => ({
-                date: p.date,
-                value: p.emergencyJourneys,
-              }))}
-            />
-          </section>
-
-          {/* Travel modes */}
-          <section className="rounded-2xl glass p-6">
-            <h2 className="flex items-center gap-2 font-semibold tracking-tight">
-              <PieChart className="size-4 text-secondary" />
-              How you travel
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Last {data.monthly.period.days} days
-            </p>
-
-            {data.monthly.travelModes.length > 0 ? (
-              <div className="mt-4 space-y-3">
-                {data.monthly.travelModes.map((m) => (
-                  <div key={m.travelMode}>
-                    <div className="mb-1.5 flex items-center justify-between text-xs">
-                      <span className="inline-flex items-center gap-1.5 text-foreground">
-                        <TravelModeIcon
-                          mode={m.travelMode}
-                          className="size-3.5 text-secondary"
-                        />
-                        {m.travelMode}
-                      </span>
-                      <span className="text-muted-foreground">
-                        {m.journeys} journey{m.journeys === 1 ? "" : "s"} ·{" "}
-                        {m.percentage}%
-                      </span>
-                    </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-muted/40">
-                      <div
-                        className="h-full rounded-full bg-[linear-gradient(90deg,#A855F7,#EC4899)] transition-all duration-700"
-                        style={{ width: `${Math.max(2, m.percentage)}%` }}
-                      />
-                    </div>
+              {/* Trends */}
+              <section className="mt-4 grid gap-4 lg:grid-cols-3">
+                <div className="rounded-2xl glass p-5 lg:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                      <TrendingUp className="size-4 text-secondary" />
+                      Journey trend
+                    </h2>
+                    <Legend />
                   </div>
-                ))}
-              </div>
-            ) : (
-              <p className="mt-3 text-sm text-muted-foreground">
-                No journeys in this period yet.
-              </p>
-            )}
-          </section>
 
-          {/* Badges */}
-          <section className="rounded-2xl glass p-6">
-            <h2 className="flex items-center gap-2 font-semibold tracking-tight">
-              <Award className="size-4 text-secondary" />
-              Badges earned
-            </h2>
-            {data.weekly.badges.length > 0 ? (
-              <div className="mt-4 flex flex-wrap gap-2">
-                {data.weekly.badges.map((badge) => (
-                  <span
-                    key={badge.code}
-                    title={`Unlocked ${new Date(badge.unlockedAt).toLocaleDateString()}`}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-secondary/40 bg-secondary/10 px-3 py-1.5 text-xs font-medium text-secondary"
-                  >
-                    <Award className="size-3.5" />
-                    {badge.name}
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="mt-3 text-sm text-muted-foreground">
-                No badges yet — complete a journey to start unlocking them.
-              </p>
-            )}
-          </section>
+                  {m?.journeyTrend?.length ? (
+                    <TrendChart points={m.journeyTrend} />
+                  ) : (
+                    <EmptyChart
+                      message="No journeys recorded yet"
+                      hint="Your trend appears here after your first completed journey."
+                      onAction={() => navigate("/start-journey")}
+                    />
+                  )}
+                </div>
 
-          {/* Lifetime */}
-          <section className="rounded-2xl glass p-6">
-            <h2 className="flex items-center gap-2 font-semibold tracking-tight">
-              <Navigation className="size-4 text-secondary" />
-              Lifetime totals
-            </h2>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <Metric
-                label="Total journeys"
-                value={String(data.weekly.lifetime.totalJourneys ?? 0)}
-              />
-              <Metric
-                label="Completed"
-                value={String(data.weekly.lifetime.completedJourneys ?? 0)}
-              />
-              <Metric
-                label="Emergencies"
-                value={String(data.weekly.lifetime.emergencyJourneys ?? 0)}
-              />
-              <Metric
-                label="Distance"
-                value={formatDistance(
-                  data.weekly.lifetime.totalDistanceMeters ?? 0,
+                <ScoreRing
+                  score={w?.trustScore ?? m?.trustScore ?? 0}
+                  level={w?.safetyLevel ?? m?.safetyLevel}
+                  badge={w?.safetyBadge}
+                />
+              </section>
+
+              {/* Rates */}
+              <section className="mt-4 grid gap-4 sm:grid-cols-2">
+                <ProgressCard
+                  title="Safe journey rate"
+                  value={Math.round(m?.safeJourneyPercentage ?? 0)}
+                  detail={`${m?.summary?.safeJourneys ?? 0} of ${
+                    m?.summary?.totalJourneys ?? 0
+                  } journeys ended safely`}
+                />
+                <ProgressCard
+                  title="Completion rate"
+                  value={Math.round(
+                    (range === "week" ? w?.completionRate : m?.completionRate) ?? 0,
+                  )}
+                  detail={`${m?.summary?.completedJourneys ?? 0} completed, ${
+                    m?.summary?.cancelledJourneys ?? 0
+                  } cancelled`}
+                />
+              </section>
+
+              {/* Period summary */}
+              <section className="mt-4 rounded-2xl glass p-5">
+                <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                  <RouteIcon className="size-4 text-secondary" />
+                  {range === "week" ? "This week" : "This month"} at a glance
+                </h2>
+                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  {range === "week" ? (
+                    <>
+                      <Small label="Journeys" value={String(w?.thisWeek?.totalJourneys ?? 0)} />
+                      <Small label="Completed" value={String(w?.thisWeek?.completedJourneys ?? 0)} />
+                      <Small label="Emergencies" value={String(w?.thisWeek?.emergencyJourneys ?? 0)} />
+                      <Small
+                        label="Distance"
+                        value={
+                          w?.thisWeek?.distanceMeters
+                            ? formatDistance(w.thisWeek.distanceMeters)
+                            : "—"
+                        }
+                      />
+                      <Small
+                        label="Time"
+                        value={
+                          w?.thisWeek?.durationSeconds
+                            ? formatDuration(w.thisWeek.durationSeconds)
+                            : "—"
+                        }
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Small label="Journeys" value={String(m?.summary?.totalJourneys ?? 0)} />
+                      <Small label="Completed" value={String(m?.summary?.completedJourneys ?? 0)} />
+                      <Small label="Emergencies" value={String(m?.summary?.emergencyJourneys ?? 0)} />
+                      <Small
+                        label="Distance"
+                        value={
+                          m?.summary?.distanceMeters
+                            ? formatDistance(m.summary.distanceMeters)
+                            : "—"
+                        }
+                      />
+                      <Small
+                        label="Time"
+                        value={
+                          m?.summary?.durationSeconds
+                            ? formatDuration(m.summary.durationSeconds)
+                            : "—"
+                        }
+                      />
+                    </>
+                  )}
+                </div>
+              </section>
+
+              {/* Travel modes */}
+              <section className="mt-4 rounded-2xl glass p-5">
+                <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                  <Users className="size-4 text-secondary" />
+                  How you travel
+                </h2>
+                {m?.travelModes?.length ? (
+                  <div className="mt-4 space-y-3">
+                    {m.travelModes.map((mode) => (
+                      <div key={mode.travelMode} className="flex items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-secondary ring-1 ring-primary/40">
+                          <TravelModeIcon
+                            mode={mode.travelMode as TravelMode}
+                            className="size-4"
+                          />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2 text-sm">
+                            <span className="font-medium text-foreground">
+                              {mode.travelMode}
+                            </span>
+                            <span className="shrink-0 text-xs text-muted-foreground">
+                              {mode.journeys} journey{mode.journeys === 1 ? "" : "s"} ·{" "}
+                              {Math.round(mode.percentage)}%
+                            </span>
+                          </div>
+                          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-muted/40">
+                            <div
+                              className="h-full rounded-full bg-[linear-gradient(90deg,#A855F7,#EC4899)] transition-all duration-1000"
+                              style={{ width: `${Math.min(100, mode.percentage)}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <EmptyInline message="No travel mode data yet." />
                 )}
-              />
-            </div>
-          </section>
+              </section>
+
+              {/* Badges */}
+              <section className="mt-4 rounded-2xl glass p-5">
+                <h2 className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                  <Award className="size-4 text-secondary" />
+                  Badges &amp; achievements
+                </h2>
+                {w?.badges?.length ? (
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    {w.badges.map((badge) => (
+                      <div
+                        key={badge.code}
+                        className="flex items-center gap-3 rounded-xl border border-amber-400/30 bg-amber-400/5 p-3.5 transition-transform duration-300 hover:-translate-y-0.5"
+                      >
+                        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-400/15 ring-1 ring-amber-400/40">
+                          <Award className="size-5 text-amber-300" />
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium text-foreground">
+                            {badge.name}
+                          </p>
+                          <p className="text-[0.7rem] text-muted-foreground">
+                            {badge.unlockedAt
+                              ? new Date(badge.unlockedAt).toLocaleDateString()
+                              : "Unlocked"}
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="mt-4 rounded-xl border border-dashed border-border bg-input/20 p-6 text-center">
+                    <Award className="mx-auto size-8 text-muted-foreground/50" />
+                    <p className="mt-2 text-sm font-medium text-foreground">
+                      No badges yet
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Complete journeys safely to unlock your first achievement.
+                    </p>
+                  </div>
+                )}
+              </section>
+            </>
+          )}
         </div>
-      ) : (
-        <EmptyState
-          icon={<BarChart3 className="size-5 text-secondary" />}
-          title="No analytics yet"
-          desc="Complete a journey to start building your safety analytics."
-        />
-      )}
-    </AppPage>
+      </main>
+    </div>
   )
 }
 
-function StatTile({
+function emergencyRateLabel(
+  range: Range,
+  w: WeeklyAnalytics | null,
+  m: MonthlyAnalytics | null,
+) {
+  const total =
+    range === "week"
+      ? (w?.thisWeek?.totalJourneys ?? 0)
+      : (m?.summary?.totalJourneys ?? 0)
+  const count =
+    range === "week" ? (w?.emergencyCount ?? 0) : (m?.summary?.emergencyJourneys ?? 0)
+  if (!total) return "no journeys"
+  return `${Math.round((count / total) * 100)}% of journeys`
+}
+
+function MetricTile({
   icon,
-  value,
   label,
+  value,
+  suffix,
+  accent,
+  danger,
 }: {
   icon: React.ReactNode
-  value: string
   label: string
+  value: number
+  suffix?: string
+  accent?: boolean
+  danger?: boolean
 }) {
   return (
-    <div className="rounded-2xl glass p-4">
-      <span className="flex size-9 items-center justify-center rounded-lg bg-primary/15 ring-1 ring-primary/40">
-        {icon}
-      </span>
-      <p className="mt-3 line-clamp-1 text-lg font-semibold tracking-tight">
-        {value}
-      </p>
-      <p className="text-xs text-muted-foreground">{label}</p>
-    </div>
-  )
-}
-
-function Metric({
-  label,
-  value,
-  icon,
-}: {
-  label: string
-  value: string
-  icon?: React.ReactNode
-}) {
-  return (
-    <div>
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        {icon}
+    <div
+      className={`rounded-2xl glass p-4 transition-all duration-300 hover:-translate-y-0.5 ${
+        accent ? "ring-1 ring-secondary/40" : ""
+      }`}
+    >
+      <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+        <span className={danger ? "text-rose-300" : "text-secondary"}>{icon}</span>
         {label}
+      </span>
+      <p className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5">
+        <Counter
+          value={value}
+          className={`text-2xl font-semibold tracking-tight ${
+            danger ? "text-rose-300" : accent ? "text-secondary" : "text-foreground"
+          }`}
+        />
+        {suffix && (
+          <span className="text-[0.7rem] text-muted-foreground">{suffix}</span>
+        )}
       </p>
-      <p className="mt-1 text-xl font-semibold tracking-tight">{value}</p>
     </div>
   )
 }
 
-function ProgressBar({ label, percent }: { label: string; percent: number }) {
+function Legend() {
   return (
-    <>
-      <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
-        <span>{label}</span>
-        <span>{percent}%</span>
-      </div>
-      <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted/40">
-        <div
-          className="h-full rounded-full bg-[linear-gradient(90deg,#A855F7,#EC4899)] transition-all duration-700"
-          style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
-        />
-      </div>
-    </>
+    <div className="flex items-center gap-3 text-[0.65rem] text-muted-foreground">
+      <span className="inline-flex items-center gap-1.5">
+        <span className="size-2 rounded-sm bg-[linear-gradient(180deg,#C084FC,#A855F7)]" />
+        Total
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <span className="size-2 rounded-sm bg-emerald-400" />
+        Safe
+      </span>
+    </div>
   )
 }
 
-// Lightweight bar chart. Renders inline rather than pulling in a chart
-// library, keeping the existing visual language and bundle size.
-function TrendChart({
-  points,
-  tone = "brand",
-}: {
-  points: { date: string; value: number; highlight?: number }[]
-  tone?: "brand" | "danger"
-}) {
-  const max = Math.max(1, ...points.map((p) => p.value))
-  const total = points.reduce((sum, p) => sum + p.value, 0)
+// Stacked bars: total journeys per day with the safe portion filled in.
+function TrendChart({ points }: { points: TrendPoint[] }) {
+  const max = useMemo(
+    () => Math.max(1, ...points.map((p) => p.totalJourneys)),
+    [points],
+  )
+  const allZero = useMemo(
+    () => points.every((p) => p.totalJourneys === 0),
+    [points],
+  )
 
-  if (total === 0) {
+  if (allZero) {
     return (
-      <p className="mt-4 text-sm text-muted-foreground">
-        Nothing recorded in this period yet.
-      </p>
+      <EmptyChart
+        message="No journeys in this period"
+        hint="Bars appear here as you travel."
+      />
     )
   }
 
-  const barClass =
-    tone === "danger"
-      ? "bg-[linear-gradient(180deg,#FB7185,#E11D48)]"
-      : "bg-[linear-gradient(180deg,#C084FC,#EC4899)]"
-
   return (
-    <div className="mt-4">
-      <div className="flex h-32 items-end gap-[3px] overflow-x-auto">
+    <div className="mt-5">
+      <div className="flex h-40 items-end gap-[3px] overflow-x-auto pb-1">
         {points.map((p) => {
-          const height = p.value === 0 ? 2 : Math.max(6, (p.value / max) * 100)
+          const height = (p.totalJourneys / max) * 100
+          const safeShare = p.totalJourneys
+            ? (p.safeJourneys / p.totalJourneys) * 100
+            : 0
+
           return (
             <div
               key={p.date}
-              title={`${p.date}: ${p.value}${
-                p.highlight != null ? ` (${p.highlight} safe)` : ""
-              }`}
-              className="flex min-w-[6px] flex-1 flex-col justify-end"
+              className="group relative flex h-full min-w-[8px] flex-1 flex-col justify-end"
             >
               <div
-                className={`w-full rounded-t ${
-                  p.value === 0 ? "bg-muted/40" : barClass
-                }`}
-                style={{ height: `${height}%` }}
-              />
+                className="relative w-full overflow-hidden rounded-t-sm bg-[linear-gradient(180deg,#C084FC,#A855F7)] transition-all duration-500 group-hover:brightness-125"
+                style={{ height: `${Math.max(height, p.totalJourneys ? 4 : 0)}%` }}
+              >
+                <div
+                  className="absolute inset-x-0 bottom-0 bg-emerald-400/90"
+                  style={{ height: `${safeShare}%` }}
+                />
+              </div>
+
+              <span className="pointer-events-none absolute -top-1 left-1/2 z-10 -translate-x-1/2 -translate-y-full whitespace-nowrap rounded-lg border border-border bg-[#121838] px-2 py-1 text-[0.65rem] text-foreground opacity-0 shadow-lg transition-opacity group-hover:opacity-100">
+                {formatDay(p.date)} · {p.totalJourneys} total, {p.safeJourneys} safe
+              </span>
             </div>
           )
         })}
       </div>
-      <div className="mt-2 flex justify-between text-[10px] text-muted-foreground">
-        <span>{points[0]?.date}</span>
-        <span>{points[points.length - 1]?.date}</span>
+
+      <div className="mt-2 flex justify-between text-[0.65rem] text-muted-foreground">
+        <span>{formatDay(points[0]?.date)}</span>
+        <span>{formatDay(points[points.length - 1]?.date)}</span>
       </div>
     </div>
+  )
+}
+
+function formatDay(date?: string) {
+  if (!date) return ""
+  const d = new Date(date)
+  if (Number.isNaN(d.getTime())) return date
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" })
+}
+
+function ScoreRing({
+  score,
+  level,
+  badge,
+}: {
+  score: number
+  level?: string
+  badge?: string
+}) {
+  const radius = 52
+  const circumference = 2 * Math.PI * radius
+  const offset =
+    circumference - (Math.min(100, Math.max(0, score)) / 100) * circumference
+
+  return (
+    <div className="flex flex-col items-center rounded-2xl glass p-5">
+      <h2 className="self-start text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+        Trust score
+      </h2>
+
+      <div className="relative my-4">
+        <svg width="140" height="140" viewBox="0 0 140 140" className="-rotate-90">
+          <defs>
+            <linearGradient id="analyticsScore" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#A855F7" />
+              <stop offset="100%" stopColor="#EC4899" />
+            </linearGradient>
+          </defs>
+          <circle
+            cx="70"
+            cy="70"
+            r={radius}
+            fill="none"
+            strokeWidth="10"
+            className="stroke-muted/40"
+          />
+          <circle
+            cx="70"
+            cy="70"
+            r={radius}
+            fill="none"
+            strokeWidth="10"
+            strokeLinecap="round"
+            stroke="url(#analyticsScore)"
+            strokeDasharray={circumference}
+            strokeDashoffset={offset}
+            style={{
+              transition: "stroke-dashoffset 1.2s cubic-bezier(0.22,1,0.36,1)",
+            }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center">
+          <Counter
+            value={score}
+            className="text-4xl font-semibold tracking-tight text-secondary"
+          />
+          <span className="text-[0.7rem] text-muted-foreground">out of 100</span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap justify-center gap-2">
+        {level && (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 text-xs font-medium text-secondary ring-1 ring-primary/40">
+            <ShieldCheck className="size-3.5" />
+            {level}
+          </span>
+        )}
+        {badge && (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-400/10 px-3 py-1 text-xs font-medium text-amber-300 ring-1 ring-amber-400/40">
+            <Award className="size-3.5" />
+            {badge}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ProgressCard({
+  title,
+  value,
+  detail,
+}: {
+  title: string
+  value: number
+  detail: string
+}) {
+  return (
+    <div className="rounded-2xl glass p-5">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+          {title}
+        </h3>
+        <Counter
+          value={value}
+          suffix="%"
+          className="text-xl font-semibold tracking-tight text-secondary"
+        />
+      </div>
+      <div className="mt-3 h-2.5 w-full overflow-hidden rounded-full bg-muted/40">
+        <div
+          className="h-full rounded-full bg-[linear-gradient(90deg,#A855F7,#EC4899)] transition-all duration-1000"
+          style={{ width: `${Math.min(100, Math.max(0, value))}%` }}
+        />
+      </div>
+      <p className="mt-2.5 text-xs text-muted-foreground">{detail}</p>
+    </div>
+  )
+}
+
+function Small({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-border bg-input/25 p-3">
+      <span className="block text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+        {label}
+      </span>
+      <span className="mt-1 block truncate text-sm font-semibold text-foreground">
+        {value}
+      </span>
+    </div>
+  )
+}
+
+function EmptyChart({
+  message,
+  hint,
+  onAction,
+}: {
+  message: string
+  hint: string
+  onAction?: () => void
+}) {
+  return (
+    <div className="mt-5 rounded-xl border border-dashed border-border bg-input/20 p-8 text-center">
+      <Sparkles className="mx-auto size-8 text-muted-foreground/50" />
+      <p className="mt-2 text-sm font-medium text-foreground">{message}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+      {onAction && (
+        <button
+          type="button"
+          onClick={onAction}
+          className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_-6px_rgba(168,85,247,0.9)] transition-transform hover:scale-105"
+        >
+          <Clock className="size-3.5" />
+          Start your first journey
+        </button>
+      )}
+    </div>
+  )
+}
+
+function EmptyInline({ message }: { message: string }) {
+  return (
+    <p className="mt-3 rounded-xl border border-dashed border-border bg-input/20 p-4 text-center text-xs text-muted-foreground">
+      {message}
+    </p>
   )
 }

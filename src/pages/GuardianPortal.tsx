@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   ShieldCheck,
@@ -86,11 +86,44 @@ export default function GuardianPortalPage() {
     navigate("/guardian/login", { replace: true })
   }
 
-  if (!ready) return <PageLoader />
-
+  // Derived before the early return so the hook order never changes.
   const journey = data?.activeJourney ?? null
   const user = data?.user
   const emergency = journey?.status === "Emergency"
+
+  const markers: MapMarker[] = useMemo(
+    () =>
+      journey
+        ? ([
+            pointMarker(journey.startLocation, "start", "Journey start"),
+            pointMarker(journey.destination, "destination", "Destination"),
+            journey.currentLocation?.latitude
+              ? pointMarker(
+                  journey.currentLocation,
+                  "current",
+                  user?.fullName ?? "Live position",
+                )
+              : null,
+            ...nearbyMarkers(
+              emergency
+                ? [
+                    {
+                      kind: "police",
+                      places: (journey.nearbyPolice ?? []).slice(0, 1),
+                    },
+                    {
+                      kind: "hospital",
+                      places: (journey.nearbyHospitals ?? []).slice(0, 1),
+                    },
+                  ]
+                : [],
+            ),
+          ].filter(Boolean) as MapMarker[])
+        : [],
+    [journey, emergency, user?.fullName],
+  )
+
+  if (!ready) return <PageLoader />
 
   const totalMeters = journey
     ? distanceBetween(journey.startLocation, journey.destination)
@@ -103,23 +136,6 @@ export default function GuardianPortalPage() {
       ? Math.max(0, Math.min(100, Math.round((1 - remainingMeters / totalMeters) * 100)))
       : 0
 
-  const markers: MapMarker[] = journey
-    ? ([
-        pointMarker(journey.startLocation, "start", "Journey start"),
-        pointMarker(journey.destination, "destination", "Destination"),
-        journey.currentLocation?.latitude
-          ? pointMarker(journey.currentLocation, "current", user?.fullName ?? "Live position")
-          : null,
-        ...nearbyMarkers(
-          emergency
-            ? [
-                { kind: "police", places: (journey.nearbyPolice ?? []).slice(0, 1) },
-                { kind: "hospital", places: (journey.nearbyHospitals ?? []).slice(0, 1) },
-              ]
-            : [],
-        ),
-      ].filter(Boolean) as MapMarker[])
-    : []
 
   return (
     <div

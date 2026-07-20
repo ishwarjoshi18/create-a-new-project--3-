@@ -26,6 +26,7 @@ import { AiRiskCard } from "@/components/sheild/ai-risk-card"
 import { AddressInput } from "@/components/sheild/address-input"
 import { MapView, MapLegend, pointMarker } from "@/components/sheild/map-view"
 import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
+import { AiCard } from "@/components/sheild/ai-card"
 import { useToast } from "@/components/sheild/toast"
 import { api, ApiError, toErrorMessage } from "@/lib/api"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
@@ -178,12 +179,18 @@ export default function JourneyPage() {
     }
   }
 
+  // Hoisted above the early return so hook order stays stable.
+  const markers = useMemo(
+    () =>
+      [
+        pointMarker(resolved?.start, "start", "Start"),
+        pointMarker(resolved?.end, "destination", "Destination"),
+      ].filter(Boolean) as NonNullable<ReturnType<typeof pointMarker>>[],
+    [resolved],
+  )
+
   if (!ready) return <PageLoader />
 
-  const markers = [
-    pointMarker(resolved?.start, "start", "Start"),
-    pointMarker(resolved?.end, "destination", "Destination"),
-  ].filter(Boolean) as NonNullable<ReturnType<typeof pointMarker>>[]
 
   // Safety is the direct complement of the AI risk score (both 0-100).
   const safetyScore =
@@ -305,6 +312,8 @@ export default function JourneyPage() {
                   </button>
                 </form>
               )}
+
+              {stage === "form" && <AiCard context="journey" />}
 
               {stage === "analyzed" && analysis && resolved && (
                 <div className="animate-pop-in space-y-4">

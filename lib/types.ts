@@ -322,3 +322,18 @@ export type GuardianDashboard = {
   user: GuardianLinkedUser
   activeJourney: Journey | null
 }
+
+// Reported by GET /api/ai/status. The deterministic engine always answers,
+// so `alwaysAvailable` is true even when no LLM provider is configured.
+export type AiStatus = {
+  provider?: string
+  llmEnabled?: boolean
+  model?: string
+  features?: {
+    journeyRisk: boolean
+    assistant: boolean
+    journeySummary: boolean
+    insights: boolean
+  }
+  alwaysAvailable?: boolean
+}

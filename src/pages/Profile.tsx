@@ -20,6 +20,7 @@ import {
 import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import { Particles } from "@/components/sheild/particles"
 import { CardSkeleton, ErrorState, PageLoader } from "@/components/sheild/states"
+import { AiCard } from "@/components/sheild/ai-card"
 import { useToast } from "@/components/sheild/toast"
 import { api, toErrorMessage } from "@/lib/api"
 import { saveUser } from "@/lib/auth"
@@ -225,6 +226,8 @@ export default function ProfilePage() {
                   )}
                 </div>
               </section>
+
+              <AiCard context="profile" className="mt-4" />
 
               {/* Score + counters */}
               <section className="mt-4 grid gap-4 lg:grid-cols-3">

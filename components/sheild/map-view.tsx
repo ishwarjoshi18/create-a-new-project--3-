@@ -8,7 +8,7 @@
 // The backend's GOOGLE_MAPS_API_KEY is deliberately server-side only, so the
 // browser key here must be a separate, HTTP-referrer-restricted key.
 
-import { useEffect, useId, useRef, useState } from "react"
+import { memo, useEffect, useId, useRef, useState } from "react"
 import L from "leaflet"
 import "leaflet/dist/leaflet.css"
 
@@ -95,7 +95,11 @@ type MapViewProps = {
   className?: string
 }
 
-export function MapView({
+// Memoised: redrawing markers and polylines is the most expensive thing on
+// the journey screens, and the parents re-render on every poll tick. Callers
+// pass memoised `markers` / `alternatePolylines` arrays so the shallow compare
+// actually holds.
+export const MapView = memo(function MapView({
   markers,
   polyline,
   alternatePolylines = [],
@@ -121,7 +125,7 @@ export function MapView({
       className={className}
     />
   )
-}
+})
 
 // Straight-line fallback when no encoded route exists yet (pre-start preview).
 function fallbackPath(markers: MapMarker[]): LatLng[] {

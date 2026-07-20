@@ -7,6 +7,7 @@
 import { clearAuth, clearGuardianAuth, getGuardianToken, getToken } from "./auth"
 import type {
   AiInsight,
+  AiStatus,
   AiJourneySummary,
   AiMeta,
   AssistantReply,
@@ -293,6 +294,10 @@ export const api = {
     request<{ insights: AiInsight[]; meta: AiMeta }>("/api/ai/insights", {
       auth: true,
     }),
+
+  // Which AI layer is answering — shown as a live status dot in the assistant.
+  getAiStatus: () =>
+    request<{ ai: AiStatus }>("/api/ai/status", { auth: true }),
 
   guardianSignup: (input: {
     sheildId: string

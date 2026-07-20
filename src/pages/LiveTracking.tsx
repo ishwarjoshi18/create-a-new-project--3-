@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   Radar,
@@ -187,6 +187,71 @@ export default function LiveTrackingPage() {
     }
   }
 
+  // ==========================================
+  // Derived map state
+  // ==========================================
+  //
+  // Computed before the early returns below so the hook order never changes
+  // between renders. Null-safe: `journey` may not have arrived yet.
+
+  const emergency = journey?.status === "Emergency"
+  const hasPosition = journey?.currentLocation?.latitude != null
+
+  const routes = useMemo(() => journey?.alternativeRoutes ?? [], [journey])
+  const recommendedIndex = journey?.recommendedRoute ?? 0
+  const activeIndex = selectedRoute ?? recommendedIndex
+  const activeRoute = routes[activeIndex]
+
+  const nearbyGroups: NearbyGroup[] = useMemo(
+    () => [
+      { kind: "police", places: journey?.nearbyPolice ?? [] },
+      { kind: "hospital", places: journey?.nearbyHospitals ?? [] },
+      { kind: "petrol", places: journey?.nearbyPetrolPumps ?? [] },
+      { kind: "metro", places: journey?.nearbyMetroStations ?? [] },
+    ],
+    [journey],
+  )
+
+  // In an emergency only the two that matter are drawn, so the map does not
+  // compete for attention.
+  const visibleNearby: NearbyGroup[] = useMemo(
+    () =>
+      emergency
+        ? [
+            { kind: "police", places: (journey?.nearbyPolice ?? []).slice(0, 1) },
+            {
+              kind: "hospital",
+              places: (journey?.nearbyHospitals ?? []).slice(0, 1),
+            },
+          ]
+        : nearbyGroups,
+    [emergency, journey, nearbyGroups],
+  )
+
+  // Memoised so MapView's shallow compare holds and Leaflet layers are not
+  // torn down and rebuilt on every poll tick.
+  const markers: MapMarker[] = useMemo(
+    () =>
+      [
+        pointMarker(journey?.startLocation, "start", "Start"),
+        pointMarker(journey?.destination, "destination", "Destination"),
+        hasPosition
+          ? pointMarker(journey?.currentLocation, "current", "You are here")
+          : null,
+        ...nearbyMarkers(visibleNearby),
+      ].filter(Boolean) as MapMarker[],
+    [journey, hasPosition, visibleNearby],
+  )
+
+  const alternates = useMemo(
+    () =>
+      routes
+        .filter((_, i) => i !== activeIndex)
+        .map((r) => r.polyline)
+        .filter(Boolean),
+    [routes, activeIndex],
+  )
+
   if (!ready) return <PageLoader />
 
   if (loading && !journey) {
@@ -233,20 +298,7 @@ export default function LiveTrackingPage() {
   // Derived journey state
   // ==========================================
 
-  const emergency = journey.status === "Emergency"
-
-  const routes = journey.alternativeRoutes ?? []
-  const recommendedIndex = journey.recommendedRoute ?? 0
-  const activeIndex = selectedRoute ?? recommendedIndex
-  const activeRoute = routes[activeIndex]
-
   const polyline = activeRoute?.polyline || journey.polyline || ""
-  const alternates = routes
-    .filter((_, i) => i !== activeIndex)
-    .map((r) => r.polyline)
-    .filter(Boolean)
-
-  const hasPosition = journey.currentLocation?.latitude != null
 
   const totalMeters = distanceBetween(journey.startLocation, journey.destination)
   const remainingMeters = hasPosition
@@ -265,28 +317,6 @@ export default function LiveTrackingPage() {
   const remainingSeconds =
     totalDurationSeconds > 0 ? Math.round(totalDurationSeconds * (1 - progress / 100)) : 0
 
-  const nearbyGroups: NearbyGroup[] = [
-    { kind: "police", places: journey.nearbyPolice ?? [] },
-    { kind: "hospital", places: journey.nearbyHospitals ?? [] },
-    { kind: "petrol", places: journey.nearbyPetrolPumps ?? [] },
-    { kind: "metro", places: journey.nearbyMetroStations ?? [] },
-  ]
-
-  // In an emergency only the two that matter are drawn, so the map does not
-  // compete for attention.
-  const visibleNearby: NearbyGroup[] = emergency
-    ? [
-        { kind: "police", places: (journey.nearbyPolice ?? []).slice(0, 1) },
-        { kind: "hospital", places: (journey.nearbyHospitals ?? []).slice(0, 1) },
-      ]
-    : nearbyGroups
-
-  const markers: MapMarker[] = [
-    pointMarker(journey.startLocation, "start", "Start"),
-    pointMarker(journey.destination, "destination", "Destination"),
-    hasPosition ? pointMarker(journey.currentLocation, "current", "You are here") : null,
-    ...nearbyMarkers(visibleNearby),
-  ].filter(Boolean) as MapMarker[]
 
   const legendKinds: MapMarker["kind"][] = [
     "start",
