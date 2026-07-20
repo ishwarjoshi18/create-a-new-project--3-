@@ -23,16 +23,9 @@ import {
 } from "@/components/sheild/states"
 import { useToast } from "@/components/sheild/toast"
 import { api, toErrorMessage } from "@/lib/api"
+import { normalizePhone } from "@/lib/utils"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import { RELATIONS, type Guardian } from "@/lib/types"
-
-// Accepts "+91 98765 43210" / "09876543210" and stores the bare 10 digits.
-function normalizePhone(input: string): string {
-  const digits = input.replace(/\D/g, "")
-  if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2)
-  if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1)
-  return digits
-}
 
 type FormState = {
   guardianName: string

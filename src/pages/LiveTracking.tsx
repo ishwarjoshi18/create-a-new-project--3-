@@ -6,7 +6,6 @@ import {
   Flag,
   Route as RouteIcon,
   Clock,
-  Users,
   Phone,
   ShieldCheck,
   CheckCircle2,
@@ -38,7 +37,6 @@ import {
   SheetSummary,
   RouteCards,
   NearbyServices,
-  RiskBadge,
   riskTone,
   type NearbyGroup,
 } from "@/components/sheild/journey-panels"

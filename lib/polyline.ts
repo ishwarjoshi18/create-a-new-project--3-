@@ -48,22 +48,3 @@ export function decodePolyline(encoded: string): LatLng[] {
 
   return points
 }
-
-// Bounding box for a set of points, used to fit the map to a route.
-export function boundsOf(points: LatLng[]) {
-  if (!points.length) return null
-
-  let north = points[0].lat
-  let south = points[0].lat
-  let east = points[0].lng
-  let west = points[0].lng
-
-  for (const p of points) {
-    if (p.lat > north) north = p.lat
-    if (p.lat < south) south = p.lat
-    if (p.lng > east) east = p.lng
-    if (p.lng < west) west = p.lng
-  }
-
-  return { north, south, east, west }
-}

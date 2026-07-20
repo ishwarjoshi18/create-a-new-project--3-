@@ -19,7 +19,7 @@ import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import { Particles } from "@/components/sheild/particles"
 import { PageLoader } from "@/components/sheild/states"
 import { useToast } from "@/components/sheild/toast"
-import { clearAuth } from "@/lib/auth"
+import { clearAllSessions } from "@/lib/auth"
 import { useRequireAuth } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -52,7 +52,7 @@ export default function SettingsPage() {
 
   function handleLogout() {
     setLoggingOut(true)
-    clearAuth()
+    clearAllSessions()
     navigate("/", { replace: true })
   }
 

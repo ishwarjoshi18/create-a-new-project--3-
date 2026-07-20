@@ -9,6 +9,7 @@
 // reports which layer is answering. Nothing here is mocked.
 
 import {
+  forwardRef,
   useCallback,
   useEffect,
   useMemo,
@@ -32,6 +33,7 @@ import {
 } from "lucide-react"
 
 import { api, ApiError, toErrorMessage } from "@/lib/api"
+import { useFocusTrap } from "@/lib/focus"
 import { getUser, isAuthenticated } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 import type { AiStatus, Journey } from "@/lib/types"
@@ -75,6 +77,17 @@ export function AiAssistant() {
   const location = useLocation()
   const [open, setOpen] = useState(false)
   const [mounted, setMounted] = useState(false)
+  // The trigger unmounts while the drawer is open, so focus cannot simply be
+  // restored to the old node — it is re-focused here once it comes back.
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const wasOpenRef = useRef(false)
+
+  useEffect(() => {
+    if (wasOpenRef.current && !open) {
+      triggerRef.current?.focus({ preventScroll: true })
+    }
+    wasOpenRef.current = open
+  }, [open])
 
   // Auth is read per navigation rather than once, so signing out hides it.
   const visible =
@@ -95,21 +108,25 @@ export function AiAssistant() {
           bottom-right corner as the drawer's composer, and would sit on top of
           the send button and swallow its clicks. The drawer closes via its own
           X, Escape, or the scrim. */}
-      {!open && <FloatingButton open={false} onClick={() => setOpen(true)} />}
+      {!open && (
+        <FloatingButton
+          ref={triggerRef}
+          open={false}
+          onClick={() => setOpen(true)}
+        />
+      )}
       <AssistantDrawer open={open} onClose={() => setOpen(false)} />
     </>
   )
 }
 
-function FloatingButton({
-  open,
-  onClick,
-}: {
-  open: boolean
-  onClick: () => void
-}) {
+const FloatingButton = forwardRef<
+  HTMLButtonElement,
+  { open: boolean; onClick: () => void }
+>(function FloatingButton({ open, onClick }, ref) {
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       aria-label={open ? "Close AI assistant" : "Open AI assistant"}
@@ -133,7 +150,7 @@ function FloatingButton({
       </span>
     </button>
   )
-}
+})
 
 function AssistantDrawer({
   open,
@@ -150,6 +167,8 @@ function AssistantDrawer({
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  // Traps Tab inside the drawer and returns focus to the trigger on close.
+  const panelRef = useFocusTrap<HTMLElement>(open)
 
   // ==========================================
   // Context (real data, loaded once the drawer opens)
@@ -211,11 +230,7 @@ function AssistantDrawer({
       if (e.key === "Escape") onClose()
     }
     document.addEventListener("keydown", onKey)
-    const t = setTimeout(() => inputRef.current?.focus(), 250)
-    return () => {
-      document.removeEventListener("keydown", onKey)
-      clearTimeout(t)
-    }
+    return () => document.removeEventListener("keydown", onKey)
   }, [open, onClose])
 
   const send = useCallback(
@@ -341,9 +356,15 @@ function AssistantDrawer({
       />
 
       <aside
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="SHEild AI assistant"
+        tabIndex={-1}
+        // Off-screen is not hidden: without this the composer, suggestions and
+        // header buttons stayed in the tab order behind the page.
+        aria-hidden={!open}
+        {...(!open ? { inert: "" as unknown as boolean } : {})}
         className={cn(
           "fixed inset-x-0 bottom-0 z-[68] flex max-h-[85vh] flex-col overflow-hidden rounded-t-3xl border-t backdrop-blur-2xl transition-transform duration-300 ease-out",
           "sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-[26rem] sm:rounded-l-3xl sm:rounded-tr-none sm:border-l sm:border-t-0",
@@ -428,6 +449,7 @@ function AssistantDrawer({
                   }
                 }}
                 rows={1}
+                aria-label="Message the SHEild assistant"
                 placeholder={
                   listening ? "Listening…" : "Ask about your safety…"
                 }

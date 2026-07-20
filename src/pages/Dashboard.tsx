@@ -26,6 +26,7 @@ import { VoiceTrigger } from "@/components/sheild/voice-trigger"
 import { CardSkeleton, ErrorState, PageLoader } from "@/components/sheild/states"
 import { AiInsightsCard } from "@/components/sheild/ai-insights-card"
 import { api, ApiError } from "@/lib/api"
+import { useFocusTrap, useScrollLock } from "@/lib/focus"
 import { saveUser } from "@/lib/auth"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import type { Journey, User, WeeklyAnalytics } from "@/lib/types"
@@ -50,6 +51,8 @@ export default function DashboardPage() {
   const navigate = useNavigate()
   const { user: cachedUser, ready } = useRequireAuth()
   const [voiceOpen, setVoiceOpen] = useState(false)
+  const voiceRef = useFocusTrap<HTMLDivElement>(voiceOpen)
+  useScrollLock(voiceOpen)
 
   const {
     data,
@@ -324,7 +327,14 @@ export default function DashboardPage() {
             onClick={() => setVoiceOpen(false)}
             aria-hidden="true"
           />
-          <div className="relative w-full max-w-md animate-pop-in rounded-2xl glass p-6">
+          <div
+            ref={voiceRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Voice trigger"
+            tabIndex={-1}
+            className="relative w-full max-w-md animate-pop-in rounded-2xl glass p-6"
+          >
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
                 <Mic className="size-5 text-secondary" />

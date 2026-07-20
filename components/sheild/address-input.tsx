@@ -8,7 +8,7 @@
 // Nothing here is mock data — an empty suggestion list simply shows nothing.
 
 import { useEffect, useRef, useState } from "react"
-import { LocateFixed, MapPin, History, Search } from "lucide-react"
+import { LocateFixed, History, Search } from "lucide-react"
 
 import { geocode } from "@/lib/geo"
 
@@ -190,5 +190,3 @@ export function AddressInput({
     </div>
   )
 }
-
-export { MapPin }

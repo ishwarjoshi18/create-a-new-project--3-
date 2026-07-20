@@ -29,6 +29,7 @@ import { RiskBadge } from "@/components/sheild/journey-panels"
 import { api } from "@/lib/api"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import { formatDistance, formatDuration } from "@/lib/geo"
+import { useFocusTrap, useScrollLock } from "@/lib/focus"
 import { cn } from "@/lib/utils"
 import type { AiJourneySummary, Journey } from "@/lib/types"
 
@@ -188,6 +189,7 @@ export default function HistoryPage() {
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
+                    aria-label="Search journeys"
                     placeholder="Search by place or travel mode…"
                     className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
                   />
@@ -429,17 +431,15 @@ function JourneyDetail({
         .catch(() => null),
   )
 
+  const panelRef = useFocusTrap<HTMLDivElement>(true)
+  useScrollLock(true)
+
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape") onClose()
     }
     document.addEventListener("keydown", onKey)
-    const previous = document.body.style.overflow
-    document.body.style.overflow = "hidden"
-    return () => {
-      document.removeEventListener("keydown", onKey)
-      document.body.style.overflow = previous
-    }
+    return () => document.removeEventListener("keydown", onKey)
   }, [onClose])
 
   const markers = useMemo(
@@ -462,9 +462,11 @@ function JourneyDetail({
       />
 
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Journey details"
+        tabIndex={-1}
         className="relative flex max-h-[90vh] w-full max-w-2xl animate-pop-in flex-col overflow-hidden rounded-t-3xl border border-border bg-[#0d1230]/97 backdrop-blur-2xl sm:rounded-3xl"
       >
         <header className="flex items-center justify-between gap-3 border-b border-border/60 px-5 py-4">

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 
-import { toErrorMessage } from "./api"
+import { UNAUTHORIZED_EVENT, toErrorMessage } from "./api"
 import { getUser, isAuthenticated } from "./auth"
 import type { User } from "./types"
 
@@ -24,6 +24,19 @@ export function useRequireAuth() {
     }
     setUser(getUser())
     setReady(true)
+  }, [navigate])
+
+  // The mount check above cannot catch a token that expires mid-session, so
+  // also react to the server rejecting it.
+  useEffect(() => {
+    function onUnauthorized(event: Event) {
+      const role = (event as CustomEvent<{ role?: string }>).detail?.role
+      if (role === "guardian") return
+      navigate("/login", { replace: true })
+    }
+
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
   }, [navigate])
 
   return { user, ready }

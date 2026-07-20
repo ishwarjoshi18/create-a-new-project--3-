@@ -217,4 +217,21 @@
     transform: none;
     transition: none;
   }
+
+  /* Previously only .reveal was reset, so the aurora drifts, floating
+     particles, orbit rings, marquee and the OTP error shake all kept running
+     for users who asked for less motion. Spinners keep a slow rotation so
+     "busy" is still legible; everything else stops. */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .animate-spin {
+    animation: spin 1.5s linear infinite !important;
+  }
 }

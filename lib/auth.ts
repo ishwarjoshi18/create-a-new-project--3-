@@ -8,6 +8,12 @@ import type { GuardianAccount, User } from "./types"
 const TOKEN_KEY = "sheild.token"
 const USER_KEY = "sheild.user"
 
+// Session-scoped keys written elsewhere in the app. Declared here so logout
+// has a single place that knows everything a signed-in session leaves behind.
+const OTP_KEY = "sheild.otp"
+const OTP_PENDING_KEY = "sheild.pending"
+const ASSISTANT_HISTORY_KEY = "sheild.assistant.history"
+
 export function saveSession(token: string, user: User) {
   if (typeof window === "undefined") return
   localStorage.setItem(TOKEN_KEY, token)
@@ -45,8 +51,14 @@ export function clearAuth() {
   if (typeof window === "undefined") return
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
-  // Clear any journey draft left over from a previous session.
-  sessionStorage.removeItem("sheild.journey")
+
+  // Everything else this session wrote. Previously only a "sheild.journey"
+  // key was removed, which nothing ever writes, while the pending OTP payload
+  // (code + contact details) and the assistant transcript both survived logout
+  // and were restored for the next person on a shared device.
+  sessionStorage.removeItem(OTP_KEY)
+  sessionStorage.removeItem(OTP_PENDING_KEY)
+  sessionStorage.removeItem(ASSISTANT_HISTORY_KEY)
 }
 
 // ==========================================
@@ -89,4 +101,11 @@ export function clearGuardianAuth() {
   if (typeof window === "undefined") return
   localStorage.removeItem(GUARDIAN_TOKEN_KEY)
   localStorage.removeItem(GUARDIAN_KEY)
+}
+
+// Ends BOTH sessions. Use where a device may be shared — signing out as a user
+// should not leave a guardian signed in, or vice versa.
+export function clearAllSessions() {
+  clearAuth()
+  clearGuardianAuth()
 }

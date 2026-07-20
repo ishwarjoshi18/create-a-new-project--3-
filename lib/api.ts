@@ -24,6 +24,9 @@ import type {
   WeeklyAnalytics,
 } from "./types"
 
+// Fired when the server rejects a stored token. Auth guards subscribe to it.
+export const UNAUTHORIZED_EVENT = "sheild:unauthorized"
+
 export type GuardianInput = {
   guardianName: string
   phone: string
@@ -96,6 +99,13 @@ async function request<T>(
     if (response.status === 401 && auth) {
       if (role === "guardian") clearGuardianAuth()
       else clearAuth()
+
+      // Clearing storage alone left the user sitting on a fully rendered
+      // protected page with stale data, while polling loops kept firing and
+      // kept 401-ing. Guards listen for this and send them to sign in.
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent(UNAUTHORIZED_EVENT, { detail: { role } }))
+      }
     }
 
     throw new ApiError(

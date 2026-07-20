@@ -22,7 +22,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react"
 
-import { clearAuth, getUser } from "@/lib/auth"
+import { clearAllSessions, getUser } from "@/lib/auth"
 import { cn } from "@/lib/utils"
 
 type NavItem = {
@@ -141,6 +141,7 @@ export function Sidebar() {
       )}
 
       <aside
+        aria-label="Main navigation"
         className={cn(
           "fixed inset-y-0 left-0 z-50 flex w-[17.5rem] flex-col border-r border-border/70 bg-[#0d1230]/95 backdrop-blur-2xl transition-transform duration-300 ease-out lg:translate-x-0",
           open ? "translate-x-0" : "-translate-x-full",
@@ -281,7 +282,7 @@ function SidebarFooter() {
 
   function handleLogout() {
     setLoggingOut(true)
-    clearAuth()
+    clearAllSessions()
     navigate("/", { replace: true })
   }
 

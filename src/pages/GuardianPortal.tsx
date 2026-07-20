@@ -29,9 +29,9 @@ import {
   type MapMarker,
 } from "@/components/sheild/map-view"
 import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
-import { api } from "@/lib/api"
+import { UNAUTHORIZED_EVENT, api } from "@/lib/api"
 import {
-  clearGuardianAuth,
+  clearAllSessions,
   getGuardian,
   isGuardianAuthenticated,
 } from "@/lib/auth"
@@ -54,6 +54,17 @@ export default function GuardianPortalPage() {
       return
     }
     setReady(true)
+  }, [navigate])
+
+  // A rejected guardian token must not leave a stale dashboard on screen.
+  useEffect(() => {
+    function onUnauthorized(event: Event) {
+      const role = (event as CustomEvent<{ role?: string }>).detail?.role
+      if (role !== "guardian") return
+      navigate("/guardian/login", { replace: true })
+    }
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
   }, [navigate])
 
   const guardianId = guardian?.guardianId
@@ -82,7 +93,7 @@ export default function GuardianPortalPage() {
   }, [ready, guardianId, setData])
 
   function handleLogout() {
-    clearGuardianAuth()
+    clearAllSessions()
     navigate("/guardian/login", { replace: true })
   }
 
