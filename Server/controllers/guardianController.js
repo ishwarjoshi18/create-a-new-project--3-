@@ -11,6 +11,7 @@ const { sendSuccess } = require("../utils/apiResponse");
 const { signGuardianToken } = require("../utils/token");
 const { ID_PREFIX, generateUniqueId } = require("../utils/generateId");
 const { syncAchievementsById } = require("../services/safetyIntelligenceService");
+const { emitToUser, SERVER_EVENTS } = require("../realtime");
 
 const {
     validateGuardianSignup,
@@ -192,6 +193,15 @@ const guardianSignup = asyncHandler(async (req, res) => {
     } catch (error) {
         console.error("⚠️  Achievement sync failed after guardian signup:", error.message);
     }
+
+    // A guardian claiming their account is worth knowing about immediately:
+    // it is the moment the circle actually gains a watcher.
+    emitToUser(sheildId, SERVER_EVENTS.GUARDIAN_CONNECTED, {
+        guardianId: guardian.guardianId,
+        name: guardian.guardianName,
+        relation: guardian.relation,
+        registered: true
+    });
 
     return sendSuccess(res, {
         status: 201,

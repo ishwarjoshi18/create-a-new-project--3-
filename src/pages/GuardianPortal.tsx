@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   ShieldCheck,
@@ -24,6 +24,10 @@ import {
   Building2,
   Cross,
   Timer,
+  BatteryLow,
+  Signal,
+  Satellite,
+  Brain,
 } from "lucide-react"
 
 import { Particles } from "@/components/sheild/particles"
@@ -38,19 +42,38 @@ import {
 } from "@/components/sheild/map-view"
 import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
 import { NotificationCenter } from "@/components/sheild/notification-center"
+import { NotificationInbox } from "@/components/sheild/notification-inbox"
+import { LiveAlertFeed, ConnectionPill, type LiveAlert } from "@/components/sheild/live-alert-feed"
 import { computeNavState } from "@/lib/navigation"
-import { notify, resetOnce } from "@/lib/notifications"
+import { notify, resetOnce, type NotificationTone } from "@/lib/notifications"
 import { UNAUTHORIZED_EVENT, api } from "@/lib/api"
 import {
   clearAllSessions,
   getGuardian,
   isGuardianAuthenticated,
 } from "@/lib/auth"
+import {
+  RT,
+  RT_SEND,
+  disconnectRealtime,
+  useRealtime,
+  useRealtimeEvent,
+  type RealtimeAlert,
+  type RealtimeLocation,
+  type RealtimeTelemetry,
+} from "@/lib/realtime"
 import { useAsync } from "@/lib/hooks"
 import { distanceBetween, formatDistance, formatDuration } from "@/lib/geo"
+import type { Journey, LocationPoint } from "@/lib/types"
 
-// The guardian dashboard is polled so an SOS appears without a manual refresh.
+// Fallback poll. With the socket connected, every change arrives as an event,
+// so this backs off to a slow reconciliation pass instead of being the
+// mechanism that keeps the dashboard current.
 const REFRESH_MS = 20000
+const REFRESH_REALTIME_MS = 120000
+
+// The feed is a session record, not an archive.
+const MAX_ALERTS = 40
 
 export default function GuardianPortalPage() {
   const navigate = useNavigate()
@@ -94,30 +117,211 @@ export default function GuardianPortalPage() {
     return () => clearInterval(id)
   }, [])
 
+  // ==========================================
+  // Real-time channel
+  // ==========================================
+  //
+  // The dashboard used to be a 20-second snapshot: a guardian could be looking
+  // at a stationary dot for nineteen seconds after an SOS. Everything below is
+  // additive — the REST dashboard is still the source of truth and still
+  // reconciles on the poll — but journey events, live position and the
+  // traveller's device telemetry now arrive the moment they happen.
+
+  const { connected: realtime, emit: rtEmit } = useRealtime("guardian", {
+    enabled: ready && !!guardianId,
+  })
+
+  const [livePosition, setLivePosition] = useState<{
+    journeyId: string
+    location: LocationPoint
+    speedKmh: number | null
+    at: number
+  } | null>(null)
+
+  const [deviceTelemetry, setDeviceTelemetry] = useState<RealtimeTelemetry | null>(
+    null,
+  )
+  const [alerts, setAlerts] = useState<LiveAlert[]>([])
+  const [acknowledgedJourney, setAcknowledgedJourney] = useState<string | null>(null)
+
+  const alertSeqRef = useRef(0)
+
+  // One place that records an alert: the guardian's own feed, the toast stack
+  // and the notification centre all read from the same event.
+  const record = useCallback(
+    (
+      title: string,
+      body: string | undefined,
+      tone: NotificationTone,
+      at = Date.now(),
+    ) => {
+      alertSeqRef.current += 1
+      setAlerts((previous) =>
+        [
+          { id: `${at}-${alertSeqRef.current}`, title, body, tone, at },
+          ...previous,
+        ].slice(0, MAX_ALERTS),
+      )
+    },
+    [],
+  )
+
+  useRealtimeEvent<{ journey: Journey }>(
+    "guardian",
+    RT.JOURNEY_STARTED,
+    (payload) => {
+      if (!payload.journey) return
+      setLivePosition(null)
+      setDeviceTelemetry(null)
+      setAcknowledgedJourney(null)
+      setData((previous) =>
+        previous ? { ...previous, activeJourney: payload.journey } : previous,
+      )
+      record(
+        "Journey started",
+        payload.journey.destination?.address
+          ? `Heading to ${payload.journey.destination.address}`
+          : undefined,
+        "success",
+      )
+      notify("journey-started", {
+        title: "A journey has started",
+        body: payload.journey.destination?.address,
+      })
+    },
+  )
+
+  useRealtimeEvent<RealtimeLocation>("guardian", RT.JOURNEY_LOCATION, (payload) => {
+    if (!payload.currentLocation) return
+    setLivePosition({
+      journeyId: payload.journeyId ?? "",
+      location: {
+        latitude: payload.currentLocation.latitude,
+        longitude: payload.currentLocation.longitude,
+        address: payload.currentLocation.address ?? "",
+      },
+      speedKmh: payload.speedKmh ?? null,
+      at: payload.at,
+    })
+  })
+
+  useRealtimeEvent<RealtimeTelemetry>("guardian", RT.JOURNEY_TELEMETRY, (payload) => {
+    setDeviceTelemetry(payload)
+  })
+
+  useRealtimeEvent<{ status: Journey["status"] }>(
+    "guardian",
+    RT.JOURNEY_SOS,
+    (payload) => {
+      setData((previous) =>
+        previous?.activeJourney
+          ? {
+              ...previous,
+              activeJourney: {
+                ...previous.activeJourney,
+                status: payload.status ?? "Emergency",
+                isEmergency: true,
+                hadEmergency: true,
+              },
+            }
+          : previous,
+      )
+      record("SOS triggered", "Call them now. Their live location is on the map.", "danger")
+    },
+  )
+
+  useRealtimeEvent<{ destination?: LocationPoint }>(
+    "guardian",
+    RT.JOURNEY_SAFE_ARRIVAL,
+    (payload) => {
+      setData((previous) =>
+        previous ? { ...previous, activeJourney: null } : previous,
+      )
+      setLivePosition(null)
+      record(
+        "Arrived safely",
+        payload.destination?.address
+          ? `Reached ${payload.destination.address}`
+          : "The journey is complete.",
+        "success",
+      )
+      notify("safe-arrival", { title: "They arrived safely" })
+    },
+  )
+
+  useRealtimeEvent("guardian", RT.JOURNEY_ENDED, () => {
+    setData((previous) => (previous ? { ...previous, activeJourney: null } : previous))
+    setLivePosition(null)
+    record("Journey ended", "Location sharing for this journey has stopped.", "info")
+  })
+
+  // Alerts raised by the traveller's device: route deviation, GPS loss,
+  // network loss, weather, low battery, risk escalation.
+  useRealtimeEvent<RealtimeAlert>("guardian", RT.ALERT, (payload) => {
+    if (payload.from === "guardian") return
+    record(payload.title, payload.body, payload.severity, payload.at)
+    notify("guardian-notified", {
+      title: payload.title,
+      body: payload.body,
+      category: payload.category,
+      tone: payload.severity,
+    })
+  })
+
   // Quiet poll: never flashes the skeleton over live journey data.
   useEffect(() => {
     if (!ready || !guardianId) return
-    const id = setInterval(() => {
-      api
-        .getGuardianDashboard(guardianId)
-        .then((fresh) => setData(fresh))
-        .catch(() => {
-          /* transient: the next tick retries */
-        })
-      setNow(Date.now())
-    }, REFRESH_MS)
+    const id = setInterval(
+      () => {
+        api
+          .getGuardianDashboard(guardianId)
+          .then((fresh) => setData(fresh))
+          .catch(() => {
+            /* transient: the next tick retries */
+          })
+        setNow(Date.now())
+      },
+      realtime ? REFRESH_REALTIME_MS : REFRESH_MS,
+    )
     return () => clearInterval(id)
-  }, [ready, guardianId, setData])
+  }, [ready, guardianId, setData, realtime])
 
   function handleLogout() {
+    // The socket authenticates with the guardian token, so it must not outlive
+    // the session it was opened with.
+    disconnectRealtime()
     clearAllSessions()
     navigate("/guardian/login", { replace: true })
   }
 
   // Derived before the early return so the hook order never changes.
-  const journey = data?.activeJourney ?? null
+  const baseJourney = data?.activeJourney ?? null
+
+  // The socket position is fresher than the last one persisted server-side,
+  // so it wins until the next poll reconciles them.
+  const journey = useMemo(() => {
+    if (!baseJourney) return null
+    if (!livePosition) return baseJourney
+    if (livePosition.journeyId && livePosition.journeyId !== baseJourney._id) {
+      return baseJourney
+    }
+    return {
+      ...baseJourney,
+      currentLocation: livePosition.location,
+      updatedAt: new Date(livePosition.at).toISOString(),
+    }
+  }, [baseJourney, livePosition])
+
   const user = data?.user
   const emergency = journey?.status === "Emergency"
+
+  function acknowledge() {
+    if (!journey) return
+    const sent = rtEmit(RT_SEND.ACKNOWLEDGE, { journeyId: journey._id })
+    if (!sent) return
+    setAcknowledgedJourney(journey._id)
+    record("You acknowledged this journey", "They can see that you are watching.", "info")
+  }
 
   // ==========================================
   // Derived live telemetry
@@ -184,6 +388,11 @@ export default function GuardianPortalPage() {
 
   const deviated = !!guardianNav?.offRoute
 
+  // Speed reported by the device itself beats speed inferred from two saved
+  // positions, so the socket value wins whenever it is available.
+  const liveSpeedKmh =
+    deviceTelemetry?.speedKmh ?? livePosition?.speedKmh ?? derivedSpeedKmh
+
   const guardianEta = useMemo(() => {
     if (!guardianNav || !journey) return null
     const total = journey.distanceMeters || guardianNav.remainingMeters
@@ -207,39 +416,42 @@ export default function GuardianPortalPage() {
 
   useEffect(() => {
     if (emergency) {
-      notify("sos-triggered", {
+      const raised = notify("sos-triggered", {
         title: `${user?.fullName ?? "Your linked user"} triggered an SOS`,
         body: "Call them now. Their live location is on the map.",
         once: true,
       })
+      if (raised) record(raised.title, raised.body, "danger")
     } else {
       resetOnce("sos-triggered")
     }
-  }, [emergency, user?.fullName])
+  }, [emergency, user?.fullName, record])
 
   useEffect(() => {
     if (deviated) {
-      notify("off-route", {
+      const raised = notify("off-route", {
         title: "They have left the planned route",
         body: "Their position no longer matches the route they set out on.",
         once: true,
       })
+      if (raised) record(raised.title, raised.body, "warning")
     } else {
       resetOnce("off-route")
     }
-  }, [deviated])
+  }, [deviated, record])
 
   useEffect(() => {
     if (updateAgeSeconds != null && !connectionHealthy) {
-      notify("no-internet", {
+      const raised = notify("no-internet", {
         title: "Live updates have stopped",
         body: "Their device may be offline or out of signal.",
         once: true,
       })
+      if (raised) record(raised.title, raised.body, "warning")
     } else if (connectionHealthy) {
       resetOnce("no-internet")
     }
-  }, [connectionHealthy, updateAgeSeconds])
+  }, [connectionHealthy, updateAgeSeconds, record])
 
   const markers: MapMarker[] = useMemo(
     () =>
@@ -331,6 +543,8 @@ export default function GuardianPortalPage() {
             </div>
 
             <div className="flex items-center gap-2">
+              <ConnectionPill connected={realtime} />
+              <NotificationInbox />
               <button
                 type="button"
                 onClick={reload}
@@ -613,7 +827,7 @@ export default function GuardianPortalPage() {
                           icon={<Gauge className="size-3.5" />}
                           label="Speed"
                           value={
-                            derivedSpeedKmh != null ? `${derivedSpeedKmh} km/h` : "—"
+                            liveSpeedKmh != null ? `${Math.round(liveSpeedKmh)} km/h` : "—"
                           }
                         />
                         <Metric
@@ -646,11 +860,99 @@ export default function GuardianPortalPage() {
                         />
                       </div>
 
+                      {/* Device telemetry. The REST contract carries
+                          coordinates only, so these reach the guardian over the
+                          socket and are shown as unavailable when it is down
+                          rather than guessed. */}
+                      <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-4 sm:grid-cols-4">
+                        <Metric
+                          icon={<BatteryLow className="size-3.5" />}
+                          label="Battery"
+                          value={
+                            deviceTelemetry?.batteryLevel != null
+                              ? `${Math.round(deviceTelemetry.batteryLevel * 100)}%${
+                                  deviceTelemetry.batteryCharging ? " · charging" : ""
+                                }`
+                              : "Unavailable"
+                          }
+                          valueClass={
+                            deviceTelemetry?.batteryLevel != null &&
+                            deviceTelemetry.batteryLevel <= 0.2 &&
+                            !deviceTelemetry.batteryCharging
+                              ? "text-amber-300"
+                              : undefined
+                          }
+                        />
+                        <Metric
+                          icon={<Signal className="size-3.5" />}
+                          label="Their network"
+                          value={
+                            deviceTelemetry
+                              ? deviceTelemetry.online
+                                ? deviceTelemetry.effectiveType?.toUpperCase() ?? "Online"
+                                : "Offline"
+                              : "Unavailable"
+                          }
+                          valueClass={
+                            deviceTelemetry && !deviceTelemetry.online
+                              ? "text-rose-300"
+                              : undefined
+                          }
+                        />
+                        <Metric
+                          icon={<Satellite className="size-3.5" />}
+                          label="GPS"
+                          value={
+                            deviceTelemetry
+                              ? deviceTelemetry.gpsHealthy
+                                ? "Locked"
+                                : "Lost"
+                              : "Unavailable"
+                          }
+                          valueClass={
+                            deviceTelemetry && !deviceTelemetry.gpsHealthy
+                              ? "text-amber-300"
+                              : undefined
+                          }
+                        />
+                        <Metric
+                          icon={<Brain className="size-3.5" />}
+                          label="AI risk"
+                          value={deviceTelemetry?.riskLevel ?? "Unavailable"}
+                          valueClass={
+                            deviceTelemetry?.riskLevel === "CRITICAL"
+                              ? "text-rose-300"
+                              : deviceTelemetry?.riskLevel === "HIGH"
+                                ? "text-orange-300"
+                                : deviceTelemetry?.riskLevel === "MEDIUM"
+                                  ? "text-amber-300"
+                                  : undefined
+                          }
+                        />
+                      </div>
+
                       <p className="mt-2 text-[0.65rem] text-muted-foreground">
-                        Speed is derived from successive location updates. Battery
-                        level is not transmitted by the app, so it cannot be shown
-                        here.
+                        {realtime
+                          ? "Speed, battery, network, GPS health and the live AI risk rating stream directly from their device."
+                          : "Real-time link is down, so speed is derived from successive saved locations and device telemetry is unavailable."}
                       </p>
+
+                      {/* Acknowledgement closes the loop the traveller was
+                          previously missing: whether anyone had actually seen
+                          their journey. */}
+                      <button
+                        type="button"
+                        onClick={acknowledge}
+                        disabled={!realtime || acknowledgedJourney === journey._id}
+                        className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-secondary/40 bg-secondary/5 px-4 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-secondary/15 disabled:opacity-55 disabled:hover:bg-secondary/5"
+                      >
+                        <CheckCircle2 className="size-4" />
+                        {acknowledgedJourney === journey._id
+                          ? "You've acknowledged this journey"
+                          : realtime
+                            ? "Acknowledge — let them know you're watching"
+                            : "Acknowledgement needs the real-time link"}
+                      </button>
                     </div>
                   </>
                 ) : (
@@ -677,6 +979,16 @@ export default function GuardianPortalPage() {
 
               {/* Linked user */}
               <div className="space-y-4">
+                <LiveAlertFeed
+                  alerts={alerts}
+                  connected={realtime}
+                  emptyHint={
+                    realtime
+                      ? "Connected. Journey start, route deviation, GPS or network loss, weather, low battery, SOS and safe arrival will appear here the moment they happen."
+                      : "Real-time link is down — the dashboard is falling back to polling, so alerts may lag by up to two minutes."
+                  }
+                />
+
                 <section className="rounded-2xl glass p-5">
                   <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
                     Linked user

@@ -16,7 +16,7 @@ import {
 
 import {
   dismiss,
-  useNotifications,
+  useToasts,
   type AppNotification,
   type NotificationTone,
 } from "@/lib/notifications"
@@ -56,7 +56,9 @@ const TONE: Record<
 }
 
 export function NotificationCenter({ topOffset = "top-4" }: { topOffset?: string }) {
-  const all = useNotifications()
+  // Only this session's live events. The full history lives in the inbox
+  // behind the bell, so a reload no longer replays old alerts as toasts.
+  const all = useToasts()
   const [expanded, setExpanded] = useState(false)
 
   const visible = expanded ? all : all.slice(0, VISIBLE_STACK)

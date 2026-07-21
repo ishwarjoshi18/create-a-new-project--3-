@@ -25,6 +25,7 @@ import { TravelModeIcon, TravelModeBadge } from "@/components/sheild/travel-mode
 import { AiCard } from "@/components/sheild/ai-card"
 import { Counter } from "@/components/sheild/counter"
 import { MapView, pointMarker, type MapMarker } from "@/components/sheild/map-view"
+import { JourneyReplay } from "@/components/sheild/journey-replay"
 import { RiskBadge } from "@/components/sheild/journey-panels"
 import { api } from "@/lib/api"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
@@ -491,26 +492,36 @@ function JourneyDetail({
         </header>
 
         <div className="flex-1 overflow-y-auto overscroll-contain">
-          {/* Map preview / replay */}
-          <div className="relative h-56 w-full sm:h-64">
-            <MapView
-              key={replaying ? "replay" : "static"}
-              markers={markers}
-              polyline={journey.polyline}
-              emergency={emergency}
-              className="h-full w-full"
-            />
-            {journey.polyline && (
+          {/* Map preview, or the full animated replay once it is started */}
+          {replaying ? (
+            <div className="p-5 pb-0">
+              <JourneyReplay journey={journey} />
               <button
                 type="button"
-                onClick={() => setReplaying((v) => !v)}
+                onClick={() => setReplaying(false)}
+                className="mt-3 w-full rounded-xl border border-border px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Close replay
+              </button>
+            </div>
+          ) : (
+            <div className="relative h-56 w-full sm:h-64">
+              <MapView
+                markers={markers}
+                polyline={journey.polyline}
+                emergency={emergency}
+                className="h-full w-full"
+              />
+              <button
+                type="button"
+                onClick={() => setReplaying(true)}
                 className="absolute bottom-3 right-3 z-[500] inline-flex items-center gap-1.5 rounded-full bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_24px_-6px_rgba(168,85,247,0.9)] transition-transform hover:scale-105"
               >
                 <Play className="size-3.5" />
-                {replaying ? "Replay again" : "Replay route"}
+                Replay journey
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           <div className="space-y-4 p-5">
             {/* Route */}

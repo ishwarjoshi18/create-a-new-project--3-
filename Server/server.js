@@ -1,9 +1,11 @@
 require("dotenv").config();
 
+const http = require("http");
 const mongoose = require("mongoose");
 
 const app = require("./app");
 const connectDB = require("./config/db");
+const { initRealtime, closeRealtime } = require("./realtime");
 
 const PORT = process.env.PORT || 5000;
 
@@ -31,7 +33,14 @@ const startServer = async () => {
 
         await connectDB();
 
-        const server = app.listen(PORT, () => {
+        // The Express app is unchanged; it is now mounted on an explicit HTTP
+        // server so Socket.IO can share the same port and the same origin as
+        // the REST API.
+        const server = http.createServer(app);
+
+        initRealtime(server);
+
+        server.listen(PORT, () => {
             console.log("=================================");
             console.log("🚀 SHEild Backend Started");
             console.log(`🌐 Server : http://localhost:${PORT}`);
@@ -62,6 +71,10 @@ const registerShutdownHooks = (server) => {
     const shutdown = async (signal) => {
 
         console.log(`\n${signal} received. Shutting down gracefully...`);
+
+        // Open sockets keep the HTTP server alive, so they are closed first or
+        // server.close() would never fire its callback.
+        await closeRealtime();
 
         server.close(async () => {
             await mongoose.connection.close(false);

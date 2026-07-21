@@ -22,7 +22,9 @@ import {
   SlidersHorizontal,
 } from "lucide-react"
 
+import { NotificationInbox } from "@/components/sheild/notification-inbox"
 import { clearAllSessions, getUser } from "@/lib/auth"
+import { disconnectRealtime } from "@/lib/realtime"
 import { cn } from "@/lib/utils"
 
 type NavItem = {
@@ -130,6 +132,12 @@ export function Sidebar() {
         <Menu className="size-5" />
       </button>
 
+      {/* Notification bell. The rail is a drawer on mobile, so the bell is
+          pinned to the viewport there rather than hidden behind it. */}
+      <div className="fixed right-4 top-4 z-40 lg:hidden">
+        <NotificationInbox />
+      </div>
+
       {/* Mobile overlay */}
       {open && (
         <button
@@ -194,6 +202,8 @@ function SidebarHeader({ onClose }: { onClose: () => void }) {
           SH<span className="text-secondary">E</span>ild
         </span>
       </Link>
+
+      <NotificationInbox align="left" className="hidden lg:block" />
 
       <button
         type="button"
@@ -282,6 +292,10 @@ function SidebarFooter() {
 
   function handleLogout() {
     setLoggingOut(true)
+    // The socket authenticates with the stored token, so it has to be torn
+    // down here or it would keep reconnecting on a session that no longer
+    // exists.
+    disconnectRealtime()
     clearAllSessions()
     navigate("/", { replace: true })
   }

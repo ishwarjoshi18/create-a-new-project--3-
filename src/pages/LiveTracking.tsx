@@ -45,6 +45,9 @@ import {
   TurnBanner,
 } from "@/components/sheild/navigation-ui"
 import { NotificationCenter } from "@/components/sheild/notification-center"
+import { PredictiveRiskCard } from "@/components/sheild/predictive-risk-card"
+import { VoiceCommandBar } from "@/components/sheild/voice-command-bar"
+import { ConnectionPill } from "@/components/sheild/live-alert-feed"
 import { api, ApiError, toErrorMessage } from "@/lib/api"
 import {
   buildInstruction,
@@ -54,25 +57,56 @@ import {
 } from "@/lib/navigation"
 import { useBattery, useGeoTelemetry, useNetwork } from "@/lib/telemetry"
 import {
+  cancelSpeech,
   isMuted,
   isSpeechSupported,
   resetSpeechMemory,
   setMuted,
   speak,
 } from "@/lib/speech"
-import { notify, resetOnce } from "@/lib/notifications"
+import { notify, resetOnce, type NotificationKind } from "@/lib/notifications"
+import {
+  RT,
+  RT_SEND,
+  useRealtime,
+  useRealtimeEvent,
+  type RealtimeAcknowledgement,
+  type RealtimeAlert,
+  type RealtimePresence,
+} from "@/lib/realtime"
+import {
+  GPS_STALE_MS,
+  LONG_STOP_MS,
+  isEscalation,
+  usePredictiveRisk,
+  type PredictiveInput,
+  type RiskLevel,
+} from "@/lib/predictive"
+import { useVoiceCommand } from "@/lib/voice-commands"
 import { reverseGeocode } from "@/lib/geo"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import { TravelModeBadge } from "@/components/sheild/travel-mode"
 import { distanceBetween, formatDistance, formatDuration, getCurrentLocation } from "@/lib/geo"
 import type { Journey } from "@/lib/types"
 
-// How often the device pushes its position to the backend.
+// How often the device persists its position to the backend. Unchanged: this
+// is the durable record a guardian who joins late reads back. The socket
+// carries the position between these writes, so guardians see movement
+// continuously rather than in 30-second steps.
 const LOCATION_INTERVAL_MS = 30000
-// How often the journey itself is re-read, so an SOS raised elsewhere shows up.
+// How often the journey is re-read. With the socket up, status changes arrive
+// as events, so the poll drops to a slow safety net instead of the primary
+// mechanism.
 const JOURNEY_REFRESH_MS = 30000
+const JOURNEY_REFRESH_REALTIME_MS = 150000
 // A sync older than this means guardians are no longer seeing live movement.
 const STALE_SYNC_MS = 90000
+// How often live position is pushed over the socket.
+const RT_LOCATION_MS = 5000
+// Device telemetry (battery, connectivity, risk) changes slowly.
+const RT_TELEMETRY_MS = 20000
+// Movement under this between fixes reads as "stationary" rather than travel.
+const MOVEMENT_METERS = 40
 
 export default function LiveTrackingPage() {
   const navigate = useNavigate()
@@ -132,6 +166,139 @@ export default function LiveTrackingPage() {
   )
 
   // ==========================================
+  // Real-time channel
+  // ==========================================
+  //
+  // Additive to the existing REST flow: every write still goes through the
+  // API, and every poll below still runs. The socket only removes the wait
+  // between something happening here and a guardian seeing it — and carries
+  // the two things the REST contract has no field for: device telemetry and
+  // whether a guardian is actually watching.
+
+  const { connected: realtime, emit: rtEmit } = useRealtime("user", {
+    enabled: ready && !!user,
+  })
+
+  const [guardiansOnline, setGuardiansOnline] = useState(0)
+  const [acknowledged, setAcknowledged] = useState<{
+    name: string
+    at: number
+  } | null>(null)
+
+  // Raises an alert locally *and* pushes it to the guardian circle, so the two
+  // sides of a journey never hold different versions of what happened.
+  const broadcast = useCallback(
+    (
+      kind: NotificationKind,
+      options: {
+        title?: string
+        body?: string
+        once?: boolean
+        category?: RealtimeAlert["category"]
+        severity?: RealtimeAlert["severity"]
+      } = {},
+    ) => {
+      const created = notify(kind, {
+        title: options.title,
+        body: options.body,
+        once: options.once,
+      })
+
+      // `once` returns null while the condition is still active; re-sending
+      // would spam the guardian with the same alert every tick.
+      if (!created) return
+
+      rtEmit(RT_SEND.ALERT, {
+        kind,
+        title: created.title,
+        body: created.body,
+        category: options.category ?? created.category,
+        severity: options.severity ?? created.tone,
+        journeyId,
+      })
+    },
+    [rtEmit, journeyId],
+  )
+
+  useRealtimeEvent<RealtimePresence>("user", RT.PRESENCE, (payload) => {
+    setGuardiansOnline(payload.guardiansOnline)
+  })
+
+  // The handshake carries the current snapshot, so opening this screen
+  // mid-journey shows who is already watching instead of waiting for the next
+  // guardian to join or leave.
+  useRealtimeEvent<{ presence: RealtimePresence }>(
+    "user",
+    RT.READY,
+    (payload) => {
+      if (payload.presence) setGuardiansOnline(payload.presence.guardiansOnline)
+    },
+  )
+
+  useRealtimeEvent<{ name: string; relation: string }>(
+    "user",
+    RT.GUARDIAN_CONNECTED,
+    (payload) => {
+      setGuardiansOnline((count) => Math.max(1, count))
+      notify("guardian-connected", {
+        title: `${payload.name} is watching your journey`,
+        body: `${payload.relation} · live location shared`,
+      })
+    },
+  )
+
+  useRealtimeEvent<{ name: string }>(
+    "user",
+    RT.GUARDIAN_DISCONNECTED,
+    (payload) => {
+      setGuardiansOnline((count) => Math.max(0, count - 1))
+      notify("guardian-disconnected", {
+        title: `${payload.name} went offline`,
+        body: "They will still be alerted if you raise an SOS.",
+      })
+    },
+  )
+
+  useRealtimeEvent<RealtimeAcknowledgement>(
+    "user",
+    RT.GUARDIAN_ACKNOWLEDGED,
+    (payload) => {
+      setAcknowledged({ name: payload.name, at: payload.at })
+      notify("guardian-acknowledged", {
+        title: `${payload.name} acknowledged your journey`,
+        body: "They have seen your route and are following along.",
+      })
+    },
+  )
+
+  // An alert sent by a guardian ("are you okay?"), surfaced the same way as
+  // the app's own.
+  useRealtimeEvent<RealtimeAlert>("user", RT.ALERT, (payload) => {
+    if (payload.from !== "guardian") return
+    notify("guardian-notified", {
+      title: payload.title,
+      body: payload.body,
+      category: payload.category,
+      tone: payload.severity,
+    })
+  })
+
+  // A status change raised from another device (or by the SOS screen in
+  // another tab) now lands here immediately instead of on the next poll.
+  useRealtimeEvent<{ journeyId: string; status: Journey["status"] }>(
+    "user",
+    RT.JOURNEY_STATUS,
+    (payload) => {
+      if (!payload.journeyId || payload.journeyId !== journeyId) return
+      setJourney((prev) =>
+        prev && prev.status !== payload.status
+          ? { ...prev, status: payload.status }
+          : prev,
+      )
+    },
+  )
+
+  // ==========================================
   // Live location push
   // ==========================================
 
@@ -168,20 +335,26 @@ export default function LiveTrackingPage() {
   // Quietly re-read the journey so a status change (e.g. Emergency) appears
   // without a manual refresh. Deliberately not reload(), which would flash the
   // skeleton on every poll.
+  //
+  // With the socket connected, status arrives as an event, so this backs off
+  // to a slow reconciliation pass rather than being the mechanism.
   useEffect(() => {
     if (!journeyId || !user) return
-    const id = setInterval(() => {
-      api
-        .getCurrentJourney(user.sheildId)
-        .then(({ journey: fresh }) => {
-          if (fresh) setJourney(fresh)
-        })
-        .catch(() => {
-          /* transient: the next tick retries */
-        })
-    }, JOURNEY_REFRESH_MS)
+    const id = setInterval(
+      () => {
+        api
+          .getCurrentJourney(user.sheildId)
+          .then(({ journey: fresh }) => {
+            if (fresh) setJourney(fresh)
+          })
+          .catch(() => {
+            /* transient: the next tick retries */
+          })
+      },
+      realtime ? JOURNEY_REFRESH_REALTIME_MS : JOURNEY_REFRESH_MS,
+    )
     return () => clearInterval(id)
-  }, [journeyId, user, setJourney])
+  }, [journeyId, user, setJourney, realtime])
 
   // Drives the "synced N ago" freshness label.
   useEffect(() => {
@@ -390,6 +563,185 @@ export default function LiveTrackingPage() {
   }, [livePosition])
 
   // ==========================================
+  // Movement
+  // ==========================================
+  //
+  // "Stopped" is a real safety signal — a long unexplained halt mid-journey is
+  // one of the things a guardian would want to know about — but it is not
+  // recoverable from a single position. It is tracked here from consecutive
+  // fixes and fed to the predictive engine.
+
+  const lastMovementRef = useRef<{ lat: number; lng: number; at: number } | null>(
+    null,
+  )
+  const [stationarySince, setStationarySince] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (!journeyId || !livePosition) return
+
+    const at = Date.now()
+    const previous = lastMovementRef.current
+
+    if (!previous) {
+      lastMovementRef.current = { ...livePosition, at }
+      setStationarySince(at)
+      return
+    }
+
+    const moved = distanceBetween(
+      { latitude: previous.lat, longitude: previous.lng },
+      { latitude: livePosition.lat, longitude: livePosition.lng },
+    )
+
+    if (moved != null && moved >= MOVEMENT_METERS) {
+      lastMovementRef.current = { ...livePosition, at }
+      setStationarySince(at)
+    }
+  }, [journeyId, livePosition])
+
+  // ==========================================
+  // Predictive AI
+  // ==========================================
+
+  const gpsAgeMs = telemetry.updatedAt != null ? now - telemetry.updatedAt : null
+  const stoppedForMs = stationarySince != null ? now - stationarySince : null
+
+  const riskInput: PredictiveInput = useMemo(
+    () => ({
+      journeyActive: !!journeyId,
+      emergency,
+      offRoute: nav.offRoute,
+      offRouteMeters: nav.match?.offRouteMeters ?? null,
+      remainingMeters: nav.remainingMeters,
+      speedKmh,
+      stoppedForMs,
+      hour: new Date(now).getHours(),
+      weatherDescription: live?.weather?.description ?? null,
+      baseRiskLevel: live?.riskLevel ?? journey?.riskLevel ?? null,
+      safetyScore: journey?.safetyScore ?? null,
+      nearestSafePlace,
+      gpsAgeMs,
+      online: network.online,
+      batteryLevel: battery?.level ?? null,
+      batteryCharging: battery?.charging ?? false,
+      guardianCount: guardians.length,
+      guardiansOnline,
+      acknowledgedAt: acknowledged?.at ?? null,
+      journeyStartedAt: journey?.startedAt
+        ? new Date(journey.startedAt).getTime()
+        : null,
+    }),
+    [
+      journeyId,
+      emergency,
+      nav.offRoute,
+      nav.match?.offRouteMeters,
+      nav.remainingMeters,
+      speedKmh,
+      stoppedForMs,
+      now,
+      live?.weather?.description,
+      live?.riskLevel,
+      journey?.riskLevel,
+      journey?.safetyScore,
+      journey?.startedAt,
+      nearestSafePlace,
+      gpsAgeMs,
+      network.online,
+      battery?.level,
+      battery?.charging,
+      guardians.length,
+      guardiansOnline,
+      acknowledged?.at,
+    ],
+  )
+
+  const assessment = usePredictiveRisk(riskInput)
+
+  // Only an escalation is announced. Telling someone their risk dropped from
+  // MEDIUM to LOW every few minutes is noise, and noise is what makes people
+  // stop reading safety alerts.
+  const previousLevelRef = useRef<RiskLevel | null>(null)
+  useEffect(() => {
+    const previous = previousLevelRef.current
+    previousLevelRef.current = assessment.level
+
+    if (!journeyId || !isEscalation(previous, assessment.level)) return
+
+    broadcast("risk-escalated", {
+      title: `Risk raised to ${assessment.level}`,
+      body: assessment.action,
+      category: "ai",
+      severity: assessment.level === "CRITICAL" ? "danger" : "warning",
+    })
+  }, [assessment.level, assessment.action, journeyId, broadcast])
+
+  // ==========================================
+  // Streaming to guardians
+  // ==========================================
+
+  const lastLocationSentRef = useRef(0)
+
+  useEffect(() => {
+    if (!journeyId || !realtime || !telemetry.position) return
+
+    const at = Date.now()
+    if (at - lastLocationSentRef.current < RT_LOCATION_MS) return
+    lastLocationSentRef.current = at
+
+    rtEmit(RT_SEND.LOCATION, {
+      journeyId,
+      currentLocation: {
+        latitude: telemetry.position.lat,
+        longitude: telemetry.position.lng,
+        address: currentRoad ?? "",
+      },
+      speedKmh,
+      heading: telemetry.heading,
+      accuracyMeters: telemetry.accuracyMeters,
+    })
+  }, [
+    journeyId,
+    realtime,
+    telemetry.position,
+    telemetry.heading,
+    telemetry.accuracyMeters,
+    speedKmh,
+    currentRoad,
+    rtEmit,
+  ])
+
+  // Battery, connectivity and GPS health have no column on the Journey schema
+  // and no field on update-location, so the guardian portal has never been
+  // able to show them. Relayed live rather than persisted — a schema change
+  // would be the wrong price for a value that is only meaningful right now.
+  const telemetrySnapshotRef = useRef<Record<string, unknown>>({})
+  telemetrySnapshotRef.current = {
+    batteryLevel: battery?.level ?? null,
+    batteryCharging: battery?.charging ?? false,
+    online: network.online,
+    effectiveType: network.effectiveType,
+    gpsHealthy: gpsAgeMs == null || gpsAgeMs <= GPS_STALE_MS,
+    speedKmh,
+    riskLevel: assessment.level,
+    riskScore: assessment.score,
+  }
+
+  useEffect(() => {
+    if (!journeyId || !realtime) return
+
+    const send = () =>
+      rtEmit(RT_SEND.TELEMETRY, {
+        journeyId,
+        ...telemetrySnapshotRef.current,
+      })
+
+    send()
+    const id = setInterval(send, RT_TELEMETRY_MS)
+    return () => clearInterval(id)
+  }, [journeyId, realtime, rtEmit])
+
+  // ==========================================
   // Voice guidance
   // ==========================================
 
@@ -410,24 +762,24 @@ export default function LiveTrackingPage() {
 
   useEffect(() => {
     if (!journeyId) return
-    notify("journey-started", {
+    broadcast("journey-started", {
       body: journey?.destination?.address
         ? `Heading to ${journey.destination.address}`
         : undefined,
       once: true,
     })
-  }, [journeyId, journey?.destination?.address])
+  }, [journeyId, journey?.destination?.address, broadcast])
 
   useEffect(() => {
     if (nav.offRoute) {
-      notify("off-route", {
+      broadcast("off-route", {
         body: "Head back to the route, or switch to an alternative below.",
         once: true,
       })
     } else {
       resetOnce("off-route")
     }
-  }, [nav.offRoute])
+  }, [nav.offRoute, broadcast])
 
   useEffect(() => {
     if (nav.remainingMeters > 0 && nav.remainingMeters <= 250) {
@@ -440,17 +792,20 @@ export default function LiveTrackingPage() {
 
   useEffect(() => {
     if (battery && battery.level <= 0.2 && !battery.charging) {
-      notify("low-battery", {
+      broadcast("low-battery", {
         body: `${Math.round(battery.level * 100)}% left. Your guardians rely on this device staying on.`,
         once: true,
       })
     } else if (battery && (battery.level > 0.25 || battery.charging)) {
       resetOnce("low-battery")
     }
-  }, [battery])
+  }, [battery, broadcast])
 
   useEffect(() => {
     if (!network.online) {
+      // The socket is down too when this fires, so the alert cannot reach the
+      // guardian from here. It is recorded locally and the guardian portal
+      // detects the same loss from its own side as a stalled connection.
       notify("no-internet", {
         body: "Your location cannot reach your guardians right now.",
         once: true,
@@ -460,29 +815,57 @@ export default function LiveTrackingPage() {
     }
   }, [network.online])
 
+  // GPS loss is distinct from network loss: the phone is online and the socket
+  // is up, but the position everyone is looking at has stopped being true.
+  useEffect(() => {
+    if (!journeyId || gpsAgeMs == null) return
+
+    if (gpsAgeMs > GPS_STALE_MS) {
+      broadcast("gps-lost", {
+        body: "Your position hasn't updated. Move into the open if you can.",
+        once: true,
+      })
+    } else {
+      resetOnce("gps-lost")
+    }
+  }, [journeyId, gpsAgeMs, broadcast])
+
+  useEffect(() => {
+    if (!journeyId || stoppedForMs == null) return
+
+    if (stoppedForMs >= LONG_STOP_MS) {
+      broadcast("long-stop", {
+        body: "You have been stationary for a while. Your guardians can see this.",
+        once: true,
+      })
+    } else {
+      resetOnce("long-stop")
+    }
+  }, [journeyId, stoppedForMs, broadcast])
+
   useEffect(() => {
     if (live?.riskLevel === "High") {
-      notify("unsafe-area", { body: live.headline || undefined, once: true })
+      broadcast("unsafe-area", { body: live.headline || undefined, once: true })
     } else if (live?.riskLevel) {
       resetOnce("unsafe-area")
     }
-  }, [live?.riskLevel, live?.headline])
+  }, [live?.riskLevel, live?.headline, broadcast])
 
   useEffect(() => {
     const description = live?.weather?.description ?? ""
     if (/rain|storm|thunder|hail/i.test(description)) {
-      notify("heavy-rain", { body: description, once: true })
+      broadcast("heavy-rain", { body: description, once: true })
     }
-  }, [live?.weather?.description])
+  }, [live?.weather?.description, broadcast])
 
   useEffect(() => {
     if (journey?.status === "Emergency") {
-      notify("sos-triggered", {
+      broadcast("sos-triggered", {
         body: "Your guardians have your live location.",
         once: true,
       })
     }
-  }, [journey?.status])
+  }, [journey?.status, broadcast])
 
   // Losing sync is the real-world equivalent of the journey pausing: guardians
   // stop receiving updates until it recovers.
@@ -490,12 +873,12 @@ export default function LiveTrackingPage() {
   useEffect(() => {
     const healthy = !syncError
     if (!healthy && wasSyncingRef.current) {
-      notify("journey-paused", { body: "Location updates have stopped." })
+      broadcast("journey-paused", { body: "Location updates have stopped." })
     } else if (healthy && !wasSyncingRef.current) {
-      notify("journey-resumed", { body: "Location updates have resumed." })
+      broadcast("journey-resumed", { body: "Location updates have resumed." })
     }
     wasSyncingRef.current = healthy
-  }, [syncError])
+  }, [syncError, broadcast])
 
   function toggleVoice() {
     const next = !voiceOn
@@ -504,6 +887,39 @@ export default function LiveTrackingPage() {
     resetSpeechMemory()
     if (next) speak("Voice guidance on.", { force: true })
   }
+
+  // ==========================================
+  // Voice commands
+  // ==========================================
+  //
+  // "Start journey", "Send SOS" and "Call guardian" are route changes handled
+  // by the command bar itself. These three need the live journey, so they are
+  // answered here.
+
+  useVoiceCommand((id) => {
+    if (id === "end-journey") {
+      speak("Confirming your safe arrival.", { force: true, interrupt: true })
+      void completeJourney()
+      return
+    }
+
+    if (id === "repeat-navigation") {
+      // Asking out loud for the instruction is an explicit request to hear it,
+      // so a muted session is un-muted rather than silently ignoring them.
+      if (isMuted()) {
+        setMuted(false)
+        setVoiceOn(true)
+      }
+      speak(instruction.speech, { force: true, interrupt: true })
+      return
+    }
+
+    if (id === "mute-navigation") {
+      setVoiceOn(false)
+      setMuted(true)
+      cancelSpeech()
+    }
+  })
 
   if (!ready) return <PageLoader />
 
@@ -635,6 +1051,7 @@ export default function LiveTrackingPage() {
                 <p className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
                   <StatusPill emergency={emergency} />
                   <TravelModeBadge mode={journey.travelMode} />
+                  <ConnectionPill connected={realtime} />
                 </p>
               </div>
             </div>
@@ -789,6 +1206,11 @@ export default function LiveTrackingPage() {
                   />
                 </div>
 
+                {/* Predictive AI: rates this moment, continuously, from the
+                    live signals. The route-level analysis below rates the
+                    route and is unchanged. */}
+                <PredictiveRiskCard assessment={assessment} />
+
                 {/* AI journey companion */}
                 {live && (
                   <div className="rounded-xl border border-primary/30 bg-primary/10 p-3.5">
@@ -913,6 +1335,30 @@ export default function LiveTrackingPage() {
 
                 {/* Guardians */}
                 <Section title={`Guardian status (${guardians.length})`}>
+                  {/* Whether anyone is actually watching was previously
+                      unknowable — the portal was polled and nothing reported
+                      back. Presence and acknowledgement now answer it. */}
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[0.65rem] font-semibold ring-1 ${
+                        guardiansOnline > 0
+                          ? "bg-emerald-500/10 text-emerald-300 ring-emerald-500/40"
+                          : "bg-muted/30 text-muted-foreground ring-border"
+                      }`}
+                    >
+                      <ShieldCheck className="size-3" />
+                      {guardiansOnline > 0
+                        ? `${guardiansOnline} watching now`
+                        : "Nobody watching right now"}
+                    </span>
+                    {acknowledged && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-secondary/10 px-2.5 py-1 text-[0.65rem] font-semibold text-secondary ring-1 ring-secondary/40">
+                        <CheckCircle2 className="size-3" />
+                        {acknowledged.name} acknowledged
+                      </span>
+                    )}
+                  </div>
+
                   {guardians.length > 0 ? (
                     <div className="space-y-2">
                       {guardians.map((g) => (
@@ -996,6 +1442,9 @@ export default function LiveTrackingPage() {
           <div className="h-24 lg:hidden" />
         </div>
       </main>
+
+      {/* Hands-free control, for when the phone is in a pocket or a bag. */}
+      <VoiceCommandBar />
     </div>
   )
 }

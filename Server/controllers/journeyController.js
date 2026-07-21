@@ -15,6 +15,10 @@ const {
 
 const { haversineDistanceMeters } = require("../utils/geo");
 
+// Real-time fan-out. Every call is a no-op when the socket layer is not
+// running, so responses are never affected by it.
+const { emitToUser, SERVER_EVENTS } = require("../realtime");
+
 const {
     validateStartJourney,
     validateUpdateLocation,
@@ -216,6 +220,10 @@ const startJourney = asyncHandler(async (req, res) => {
     // Counts the journey and flags night travel. Never blocks the response.
     await recordJourneyStart(user._id, journey);
 
+    // Guardians previously waited up to a full poll interval to learn a
+    // journey had begun.
+    emitToUser(sheildId, SERVER_EVENTS.JOURNEY_STARTED, { journey });
+
     return sendSuccess(res, {
         status: 201,
         message: "Journey Started Successfully",
@@ -270,6 +278,14 @@ const updateLiveLocation = asyncHandler(async (req, res) => {
 
     await journey.save();
 
+    // Sockets carry the position the instant it moves; this emit is the
+    // durable one, so a guardian who joined late still sees the saved fix.
+    emitToUser(req.user.sheildId, SERVER_EVENTS.JOURNEY_LOCATION, {
+        journeyId: String(journey._id),
+        currentLocation: journey.currentLocation,
+        persisted: true
+    });
+
     return sendSuccess(res, {
         message: "Location Updated Successfully",
         data: {
@@ -307,6 +323,22 @@ const triggerSOS = asyncHandler(async (req, res) => {
     // user is a no-op inside the service, so an orphaned journey can never
     // fail the SOS after it has already been recorded.
     await recordEmergency(journey.userId);
+
+    // The one event that must not wait for a poll.
+    emitToUser(req.user.sheildId, SERVER_EVENTS.JOURNEY_SOS, {
+        journeyId: String(journey._id),
+        status: journey.status,
+        currentLocation: journey.currentLocation,
+        destination: journey.destination,
+        emergencyTime: journey.emergencyTime,
+        nearestPolice: journey.nearbyPolice?.[0] || null,
+        nearestHospital: journey.nearbyHospitals?.[0] || null
+    });
+
+    emitToUser(req.user.sheildId, SERVER_EVENTS.JOURNEY_STATUS, {
+        journeyId: String(journey._id),
+        status: journey.status
+    });
 
     return sendSuccess(res, {
         message: "SOS Triggered Successfully",
@@ -378,6 +410,19 @@ const confirmSafeArrival = asyncHandler(async (req, res) => {
         credited: true
     });
 
+    emitToUser(req.user.sheildId, SERVER_EVENTS.JOURNEY_SAFE_ARRIVAL, {
+        journeyId: String(journey._id),
+        destination: journey.destination,
+        safeArrivalTime: journey.safeArrivalTime,
+        durationSeconds: journey.durationSeconds,
+        distanceMeters: journey.distanceMeters
+    });
+
+    emitToUser(req.user.sheildId, SERVER_EVENTS.JOURNEY_STATUS, {
+        journeyId: String(journey._id),
+        status: journey.status
+    });
+
     return sendSuccess(res, {
         message: "Safe Arrival Confirmed",
         data: {
@@ -403,6 +448,18 @@ const endJourney = asyncHandler(async (req, res) => {
     // NOT award trust score or streaks. This preserves the existing behaviour
     // where only a confirmed safe arrival credits safety stats.
     await recordJourneyCompletion(journey.userId, journey, { credited: false });
+
+    emitToUser(req.user.sheildId, SERVER_EVENTS.JOURNEY_ENDED, {
+        journeyId: String(journey._id),
+        status: journey.status,
+        endedAt: journey.endedAt,
+        durationSeconds: journey.durationSeconds
+    });
+
+    emitToUser(req.user.sheildId, SERVER_EVENTS.JOURNEY_STATUS, {
+        journeyId: String(journey._id),
+        status: journey.status
+    });
 
     return sendSuccess(res, {
         message: "Journey Completed Successfully",
