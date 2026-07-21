@@ -10,8 +10,6 @@ const USER_KEY = "sheild.user"
 
 // Session-scoped keys written elsewhere in the app. Declared here so logout
 // has a single place that knows everything a signed-in session leaves behind.
-const OTP_KEY = "sheild.otp"
-const OTP_PENDING_KEY = "sheild.pending"
 const ASSISTANT_HISTORY_KEY = "sheild.assistant.history"
 
 export function saveSession(token: string, user: User) {
@@ -52,12 +50,8 @@ export function clearAuth() {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
 
-  // Everything else this session wrote. Previously only a "sheild.journey"
-  // key was removed, which nothing ever writes, while the pending OTP payload
-  // (code + contact details) and the assistant transcript both survived logout
-  // and were restored for the next person on a shared device.
-  sessionStorage.removeItem(OTP_KEY)
-  sessionStorage.removeItem(OTP_PENDING_KEY)
+  // The assistant transcript is session-scoped and previously survived logout,
+  // so it was restored for the next person on a shared device.
   sessionStorage.removeItem(ASSISTANT_HISTORY_KEY)
 }
 

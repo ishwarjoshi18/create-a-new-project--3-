@@ -43,7 +43,6 @@ const HIDDEN_ON = [
   "/",
   "/login",
   "/signup",
-  "/verify",
   "/guardian/login",
   "/guardian/signup",
   "/guardian/portal",

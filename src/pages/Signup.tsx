@@ -13,7 +13,7 @@ import {
 } from "lucide-react"
 import { AuthShell } from "@/components/sheild/auth-shell"
 import { RoleToggle, IdCallout } from "@/components/sheild/role-toggle"
-import { sendOtp } from "@/lib/otp"
+import { PhoneVerification } from "@/components/sheild/phone-verification-lazy"
 import { api, toErrorMessage } from "@/lib/api"
 import { normalizePhone } from "@/lib/utils"
 import { saveSession } from "@/lib/auth"
@@ -29,10 +29,15 @@ export default function SignUpPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
-  // Holds the new account so the SHEild ID can be shown before verification.
-  const [created, setCreated] = useState<{ user: SheildUser; code: string } | null>(
-    null,
-  )
+  // Details are held here until Firebase proves the phone. No account exists
+  // until then — the backend signup call happens after verification.
+  const [pending, setPending] = useState<{
+    fullName: string
+    email: string
+    phone: string
+    password: string
+  } | null>(null)
+  const [created, setCreated] = useState<SheildUser | null>(null)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -64,36 +69,36 @@ export default function SignUpPage() {
       return
     }
 
+    // Nothing is created yet: the phone is verified first.
+    setPending({
+      fullName,
+      email: cleanEmail,
+      phone: cleanPhone,
+      password,
+    })
+  }
+
+  // Runs only after Firebase confirms the SMS code. From here the existing
+  // backend flow is unchanged: signup, then login for the JWT.
+  async function createAccount() {
+    if (!pending) return
+
     setLoading(true)
     try {
-      await api.signup({
-        fullName,
-        email: cleanEmail,
-        phone: cleanPhone,
-        password,
-      })
+      await api.signup(pending)
 
       // Signup does not return a token, so sign in immediately to get one.
       const { token, user } = await api.login({
-        email: cleanEmail,
-        password,
+        email: pending.email,
+        password: pending.password,
       })
 
       saveSession(token, user)
-
-      const code = sendOtp({
-        mode: "signup",
-        method: "phone",
-        contact: cleanPhone,
-        name: user.fullName,
-      })
-
-      // Show the SHEild ID first — guardians need it to link, and this is the
-      // only moment it is presented prominently.
-      setCreated({ user, code })
-      setLoading(false)
+      setCreated(user)
     } catch (err) {
-      setError(toErrorMessage(err))
+      // Surfaced inside the verification step, which offers a way back.
+      throw new Error(toErrorMessage(err))
+    } finally {
       setLoading(false)
     }
   }
@@ -107,15 +112,15 @@ export default function SignUpPage() {
           </span>
 
           <h1 className="mt-5 text-2xl font-semibold tracking-tight">
-            Welcome, {created.user.fullName.split(" ")[0]}
+            Welcome, {created.fullName.split(" ")[0]}
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            Your SHEild account is ready. One more step to verify it&apos;s you.
+            Your phone is verified and your SHEild account is ready.
           </p>
 
           <div className="mt-6">
             <IdCallout
-              id={created.user.sheildId}
+              id={created.sheildId}
               label="Your SHEild ID"
               caption="Share this with people you trust — they use it to register as your guardian and receive your live location."
             />
@@ -123,16 +128,28 @@ export default function SignUpPage() {
 
           <button
             type="button"
-            onClick={() =>
-              navigate(
-                `/verify?${new URLSearchParams({ demo: created.code }).toString()}`,
-              )
-            }
+            onClick={() => navigate("/dashboard", { replace: true })}
             className="group mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-medium text-primary-foreground shadow-[0_0_30px_-6px_rgba(168,85,247,0.9)] transition-transform duration-300 hover:scale-[1.02]"
           >
-            Verify my account
+            Go to dashboard
             <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
           </button>
+        </div>
+      </AuthShell>
+    )
+  }
+
+  if (pending) {
+    return (
+      <AuthShell badge="Verify your phone">
+        <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
+          <PhoneVerification
+            phone={pending.phone}
+            title="Confirm your number"
+            actionLabel="Verify & create account"
+            onVerified={createAccount}
+            onBack={() => setPending(null)}
+          />
         </div>
       </AuthShell>
     )
@@ -253,11 +270,11 @@ export default function SignUpPage() {
             {loading ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Sending OTP
+                Please wait
               </>
             ) : (
               <>
-                Create Account
+                Continue
                 <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
               </>
             )}

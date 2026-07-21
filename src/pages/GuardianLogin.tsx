@@ -4,6 +4,7 @@ import { ArrowRight, Phone, Lock, Eye, EyeOff, Loader2 } from "lucide-react"
 
 import { AuthShell } from "@/components/sheild/auth-shell"
 import { RoleToggle } from "@/components/sheild/role-toggle"
+import { PhoneVerification } from "@/components/sheild/phone-verification-lazy"
 import { api, toErrorMessage } from "@/lib/api"
 import { saveGuardianSession } from "@/lib/auth"
 import { normalizePhone } from "@/lib/utils"
@@ -15,6 +16,11 @@ export default function GuardianLoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  // The phone is the guardian's account identifier, so proving it before the
+  // backend call verifies the account itself.
+  const [pending, setPending] = useState<{ phone: string; password: string } | null>(
+    null,
+  )
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -32,18 +38,39 @@ export default function GuardianLoginPage() {
       return
     }
 
+    setPending({ phone: cleanPhone, password })
+  }
+
+  // Runs only after the SMS code is confirmed.
+  async function signIn() {
+    if (!pending) return
+
     setLoading(true)
     try {
-      const { token, guardian } = await api.guardianLogin({
-        phone: cleanPhone,
-        password,
-      })
+      const { token, guardian } = await api.guardianLogin(pending)
       saveGuardianSession(token, guardian)
       navigate("/guardian/portal", { replace: true })
     } catch (err) {
-      setError(toErrorMessage(err))
+      throw new Error(toErrorMessage(err))
+    } finally {
       setLoading(false)
     }
+  }
+
+  if (pending) {
+    return (
+      <AuthShell badge="Verify it's you">
+        <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
+          <PhoneVerification
+            phone={pending.phone}
+            title="Two-step verification"
+            actionLabel="Verify & sign in"
+            onVerified={signIn}
+            onBack={() => setPending(null)}
+          />
+        </div>
+      </AuthShell>
+    )
   }
 
   return (
@@ -122,7 +149,7 @@ export default function GuardianLoginPage() {
             {loading ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Signing in
+                Please wait
               </>
             ) : (
               <>

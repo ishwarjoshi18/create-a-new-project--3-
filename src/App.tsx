@@ -11,7 +11,6 @@ import { AiAssistant } from "@/components/sheild/ai-assistant"
 import Home from "./pages/Home"
 import Login from "./pages/Login"
 import Signup from "./pages/Signup"
-import Verify from "./pages/Verify"
 
 const Dashboard = lazy(() => import("./pages/Dashboard"))
 const Guardian = lazy(() => import("./pages/Guardian"))
@@ -37,7 +36,6 @@ export default function App() {
           <Route path="/" element={<Home />} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
-          <Route path="/verify" element={<Verify />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/guardian" element={<Guardian />} />
           <Route path="/start-journey" element={<StartJourney />} />

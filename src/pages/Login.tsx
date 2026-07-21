@@ -3,9 +3,10 @@ import { useState } from "react"
 import { ArrowRight, Mail, Lock, Eye, EyeOff, Loader2, Info } from "lucide-react"
 import { AuthShell } from "@/components/sheild/auth-shell"
 import { RoleToggle } from "@/components/sheild/role-toggle"
-import { sendOtp } from "@/lib/otp"
+import { PhoneVerification } from "@/components/sheild/phone-verification-lazy"
 import { api, toErrorMessage } from "@/lib/api"
 import { saveSession } from "@/lib/auth"
+import type { User as SheildUser } from "@/lib/types"
 
 export default function LoginPage() {
   const navigate = useNavigate()
@@ -15,6 +16,14 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  // The backend issues the JWT once the password checks out, but it is held
+  // in memory — never written to storage — until the SMS code proves the
+  // person also holds the phone number ON THE ACCOUNT. Verifying a number the
+  // visitor typed themselves would prove nothing.
+  const [pending, setPending] = useState<{
+    token: string
+    user: SheildUser
+  } | null>(null)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -35,22 +44,35 @@ export default function LoginPage() {
     setLoading(true)
     try {
       const { token, user } = await api.login({ email, password })
-
-      saveSession(token, user)
-
-      // Verification step: the account is already authenticated at this point.
-      const code = sendOtp({
-        mode: "login",
-        method: "email",
-        contact: email,
-        name: user.fullName,
-      })
-
-      navigate(`/verify?${new URLSearchParams({ demo: code }).toString()}`)
+      setPending({ token, user })
+      setLoading(false)
     } catch (err) {
       setError(toErrorMessage(err))
       setLoading(false)
     }
+  }
+
+  // Only after the SMS code is confirmed does the session become real.
+  function completeLogin() {
+    if (!pending) return
+    saveSession(pending.token, pending.user)
+    navigate("/dashboard", { replace: true })
+  }
+
+  if (pending) {
+    return (
+      <AuthShell badge="Verify it's you">
+        <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
+          <PhoneVerification
+            phone={pending.user.phone}
+            title="Two-step verification"
+            actionLabel="Verify & sign in"
+            onVerified={completeLogin}
+            onBack={() => setPending(null)}
+          />
+        </div>
+      </AuthShell>
+    )
   }
 
   return (
@@ -151,7 +173,7 @@ export default function LoginPage() {
             {loading ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Sending OTP
+                Checking credentials
               </>
             ) : (
               <>

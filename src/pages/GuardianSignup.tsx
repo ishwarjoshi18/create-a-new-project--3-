@@ -15,6 +15,7 @@ import {
 
 import { AuthShell } from "@/components/sheild/auth-shell"
 import { RoleToggle, IdCallout } from "@/components/sheild/role-toggle"
+import { PhoneVerification } from "@/components/sheild/phone-verification-lazy"
 import { api, toErrorMessage } from "@/lib/api"
 import { normalizePhone } from "@/lib/utils"
 import { RELATIONS, type GuardianAccount } from "@/lib/types"
@@ -33,6 +34,15 @@ export default function GuardianSignupPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
   const [created, setCreated] = useState<GuardianAccount | null>(null)
+  // Held until Firebase proves the phone; no guardian record exists before that.
+  const [pending, setPending] = useState<{
+    sheildId: string
+    guardianName: string
+    phone: string
+    email?: string
+    password: string
+    relation: string
+  } | null>(null)
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -68,19 +78,27 @@ export default function GuardianSignupPage() {
       return
     }
 
+    // Verify the phone first; the account is created afterwards.
+    setPending({
+      sheildId: cleanId,
+      guardianName: fullName,
+      phone: cleanPhone,
+      email: cleanEmail || undefined,
+      password,
+      relation,
+    })
+  }
+
+  // Runs only after the SMS code is confirmed.
+  async function createGuardian() {
+    if (!pending) return
+
     setLoading(true)
     try {
-      const { guardian } = await api.guardianSignup({
-        sheildId: cleanId,
-        guardianName: fullName,
-        phone: cleanPhone,
-        email: cleanEmail || undefined,
-        password,
-        relation,
-      })
+      const { guardian } = await api.guardianSignup(pending)
       setCreated(guardian)
     } catch (err) {
-      setError(toErrorMessage(err))
+      throw new Error(toErrorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -120,6 +138,22 @@ export default function GuardianSignupPage() {
             Continue to sign in
             <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
           </button>
+        </div>
+      </AuthShell>
+    )
+  }
+
+  if (pending) {
+    return (
+      <AuthShell badge="Verify your phone">
+        <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
+          <PhoneVerification
+            phone={pending.phone}
+            title="Confirm your number"
+            actionLabel="Verify & register"
+            onVerified={createGuardian}
+            onBack={() => setPending(null)}
+          />
         </div>
       </AuthShell>
     )
@@ -279,11 +313,11 @@ export default function GuardianSignupPage() {
             {loading ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Creating account
+                Please wait
               </>
             ) : (
               <>
-                Create guardian account
+                Continue
                 <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
               </>
             )}
