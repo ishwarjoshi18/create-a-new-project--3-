@@ -179,6 +179,24 @@ export type NearbyPlace = {
   longitude: number | null
 }
 
+// One signposted maneuver from the Directions API.
+//
+// Turn-by-turn previously had to infer every turn from the overview polyline's
+// geometry, which cannot distinguish a signposted junction from a bend and
+// never knows a street name. `maneuver` is Google's own code and is empty on
+// steps that are simply "continue".
+export type RouteStep = {
+  instruction: string
+  maneuver: string
+  distanceMeters: number
+  durationSeconds: number
+  startLat: number | null
+  startLng: number | null
+  endLat: number | null
+  endLng: number | null
+  polyline: string
+}
+
 export type RouteOption = {
   routeIndex: number
   distance: string
@@ -190,6 +208,18 @@ export type RouteOption = {
   endAddress: string
   safetyScore: number
   riskLevel: string
+
+  // Live conditions. Present only when Directions returned a traffic model
+  // (driving mode, supported region). Zero means "not reported", NOT "no
+  // delay" — fall back to durationValue.
+  trafficDuration?: string
+  trafficDurationValue?: number
+  trafficDelaySeconds?: number
+
+  // Google's own label for the route, e.g. "via NH 48".
+  summary?: string
+
+  steps?: RouteStep[]
 }
 
 export type Journey = {
@@ -217,6 +247,10 @@ export type Journey = {
   riskLevel: "Low" | "Medium" | "High"
   distanceMeters: number
   durationSeconds: number
+  // Traffic-aware estimate captured when the journey started. Distinct from
+  // durationSeconds, which is the MEASURED duration written on completion.
+  trafficDurationSeconds?: number
+  trafficDelaySeconds?: number
   polyline: string
   alternativeRoutes: RouteOption[]
   nearbyPolice: NearbyPlace[]
@@ -317,10 +351,28 @@ export type GuardianLinkedUser = {
   phone: string
 }
 
+// One past emergency, derived server-side from `hadEmergency` — which, unlike
+// isEmergency, is never reset on completion and so survives as a record.
+export type EmergencyRecord = {
+  journeyId: string
+  startedAt: string
+  emergencyTime?: string | null
+  emergencyResolvedAt?: string | null
+  // Null when the emergency was never marked resolved.
+  resolvedInSeconds: number | null
+  resolvedSafely: boolean
+  from: string
+  to: string
+}
+
 export type GuardianDashboard = {
   guardian: GuardianAccount
   user: GuardianLinkedUser
   activeJourney: Journey | null
+  // Completed journeys, newest first. Projected server-side, so these carry
+  // route and outcome fields but not the full nearby-places arrays.
+  recentJourneys?: Journey[]
+  emergencyHistory?: EmergencyRecord[]
 }
 
 // Reported by GET /api/ai/status. The deterministic engine always answers,

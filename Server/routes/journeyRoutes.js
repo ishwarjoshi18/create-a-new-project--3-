@@ -5,6 +5,7 @@ const router = express.Router();
 const authMiddleware = require("../middleware/authMiddleware");
 const { requireRole } = require("../middleware/authMiddleware");
 const { ROLES } = require("../utils/token");
+const { journeyStartLimiter } = require("../middleware/rateLimiter");
 
 const {
     startJourney,
@@ -31,7 +32,8 @@ const {
 router.use(authMiddleware, requireRole(ROLES.USER));
 
 // Start Journey
-router.post("/start", startJourney);
+// Throttled: each start makes billable Directions and Places calls.
+router.post("/start", journeyStartLimiter, startJourney);
 
 // Get Current Active Journey
 router.get("/current/:sheildId", getCurrentJourney);

@@ -207,6 +207,12 @@ const startJourney = asyncHandler(async (req, res) => {
         polyline: bestRoute?.polyline || "",
         alternativeRoutes: routes,
 
+        // Traffic-aware duration for the chosen route. Falls back to the
+        // free-flow estimate when Directions returns no traffic model.
+        trafficDurationSeconds:
+            bestRoute?.trafficDurationValue || bestRoute?.durationValue || 0,
+        trafficDelaySeconds: bestRoute?.trafficDelaySeconds || 0,
+
         safetyScore,
         riskLevel: calculateRiskLevel(safetyScore),
         distanceMeters,

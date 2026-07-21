@@ -44,18 +44,21 @@ import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
 import { NotificationCenter } from "@/components/sheild/notification-center"
 import { NotificationInbox } from "@/components/sheild/notification-inbox"
 import { LiveAlertFeed, ConnectionPill, type LiveAlert } from "@/components/sheild/live-alert-feed"
+import {
+  EmergencyHistory,
+  GuardianJourneyHistory,
+} from "@/components/sheild/guardian-history"
 import { computeNavState } from "@/lib/navigation"
 import { notify, resetOnce, type NotificationTone } from "@/lib/notifications"
 import { UNAUTHORIZED_EVENT, api } from "@/lib/api"
 import {
-  clearAllSessions,
   getGuardian,
   isGuardianAuthenticated,
 } from "@/lib/auth"
+import { recogniseDevice, secureLogout } from "@/lib/session"
 import {
   RT,
   RT_SEND,
-  disconnectRealtime,
   useRealtime,
   useRealtimeEvent,
   type RealtimeAlert,
@@ -87,6 +90,7 @@ export default function GuardianPortalPage() {
       navigate("/guardian/login", { replace: true })
       return
     }
+    recogniseDevice("guardian")
     setReady(true)
   }, [navigate])
 
@@ -287,10 +291,8 @@ export default function GuardianPortalPage() {
   }, [ready, guardianId, setData, realtime])
 
   function handleLogout() {
-    // The socket authenticates with the guardian token, so it must not outlive
-    // the session it was opened with.
-    disconnectRealtime()
-    clearAllSessions()
+    // Clears both sessions, the live socket and every session-scoped key.
+    secureLogout()
     navigate("/guardian/login", { replace: true })
   }
 
@@ -314,6 +316,12 @@ export default function GuardianPortalPage() {
 
   const user = data?.user
   const emergency = journey?.status === "Emergency"
+
+  // Projected server-side on the dashboard response. Optional, so a backend
+  // that has not been redeployed yet degrades to empty lists rather than
+  // throwing.
+  const recentJourneys = data?.recentJourneys ?? []
+  const emergencyHistory = data?.emergencyHistory ?? []
 
   function acknowledge() {
     if (!journey) return
@@ -524,7 +532,7 @@ export default function GuardianPortalPage() {
       <Particles count={12} />
       <NotificationCenter topOffset="top-4" />
 
-      <main className="px-4 py-8 sm:px-6">
+      <main id="main" tabIndex={-1} className="px-4 py-8 sm:px-6">
         <div className="mx-auto max-w-6xl">
           {/* Header */}
           <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl glass px-5 py-4">
@@ -979,6 +987,10 @@ export default function GuardianPortalPage() {
 
               {/* Linked user */}
               <div className="space-y-4">
+                <EmergencyHistory records={emergencyHistory} />
+
+                <GuardianJourneyHistory journeys={recentJourneys} />
+
                 <LiveAlertFeed
                   alerts={alerts}
                   connected={realtime}

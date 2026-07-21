@@ -25,6 +25,26 @@ const nearbyPlaceSchema = new mongoose.Schema(
     { _id: false }
 );
 
+// One signposted maneuver from the Directions API. Turn-by-turn previously had
+// to infer turns from the overview polyline's geometry, which cannot tell a
+// signposted junction from a bend in the road and never knows a street name.
+const stepSchema = new mongoose.Schema(
+    {
+        instruction: String,
+        // Google's own maneuver code: "turn-left", "roundabout-right",
+        // "merge", "fork-left"... Empty on steps that are just "continue".
+        maneuver: String,
+        distanceMeters: Number,
+        durationSeconds: Number,
+        startLat: Number,
+        startLng: Number,
+        endLat: Number,
+        endLng: Number,
+        polyline: String
+    },
+    { _id: false }
+);
+
 const routeSchema = new mongoose.Schema(
     {
         routeIndex: Number,
@@ -38,7 +58,25 @@ const routeSchema = new mongoose.Schema(
         startAddress: String,
         endAddress: String,
         riskLevel: String,
-        safetyScore: Number
+        safetyScore: Number,
+
+        // ==========================
+        // Live traffic
+        // ==========================
+        //
+        // Populated only when Directions returns duration_in_traffic, which
+        // needs departure_time and is driving-only. Zero means "not reported",
+        // NOT "no delay" — consumers must fall back to durationValue.
+
+        trafficDuration: String,
+        trafficDurationValue: Number,
+        trafficDelaySeconds: Number,
+
+        // Google's own name for the route ("via NH 48"), used to label
+        // alternatives the way a map app does.
+        summary: String,
+
+        steps: [stepSchema]
     },
     { _id: false }
 );
@@ -147,6 +185,20 @@ const journeySchema = new mongoose.Schema(
         },
 
         durationSeconds: {
+            type: Number,
+            default: 0
+        },
+
+        // Traffic-aware estimate for the chosen route at the moment the
+        // journey started. Kept separate from durationSeconds, which is the
+        // MEASURED duration written on completion — conflating the two would
+        // corrupt averageJourneyDuration statistics.
+        trafficDurationSeconds: {
+            type: Number,
+            default: 0
+        },
+
+        trafficDelaySeconds: {
             type: Number,
             default: 0
         },

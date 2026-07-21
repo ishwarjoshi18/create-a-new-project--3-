@@ -71,6 +71,40 @@ const normalizePlace = (place) => ({
 // Routes
 // ==========================================
 
+// Google returns instructions as HTML ("Turn <b>right</b> onto Main St").
+// Rendering that verbatim would either show markup or need dangerouslySetInnerHTML
+// on the client, so it is flattened to text here.
+const stripHtml = (html) =>
+    String(html || "")
+        .replace(/<div[^>]*>/gi, " · ")
+        .replace(/<[^>]+>/g, "")
+        .replace(/&nbsp;/g, " ")
+        .replace(/&amp;/g, "&")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&#39;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/\s+/g, " ")
+        .trim();
+
+// Only the step fields the navigation UI actually uses. A long urban route can
+// carry a hundred steps, and the whole array is stored on the Journey.
+const normalizeStep = (step) => ({
+    instruction: stripHtml(step?.html_instructions),
+    maneuver: step?.maneuver || "",
+    distanceMeters: step?.distance?.value ?? 0,
+    durationSeconds: step?.duration?.value ?? 0,
+    startLat: step?.start_location?.lat ?? null,
+    startLng: step?.start_location?.lng ?? null,
+    endLat: step?.end_location?.lat ?? null,
+    endLng: step?.end_location?.lng ?? null,
+    polyline: step?.polyline?.points || ""
+});
+
+// Directions caps out well before this; the limit exists so one pathological
+// route cannot bloat a document without bound.
+const MAX_STEPS = 120;
+
 const getRouteDetails = async (origin, destination) => {
 
     if (!isMapsConfigured()) return [];
@@ -82,6 +116,11 @@ const getRouteDetails = async (origin, destination) => {
                 origin: `${origin.latitude},${origin.longitude}`,
                 destination: `${destination.latitude},${destination.longitude}`,
                 alternatives: true,
+                // departure_time is what makes Directions return
+                // duration_in_traffic. Without it the API reports free-flow
+                // time only, so the ETA ignored congestion entirely.
+                departure_time: "now",
+                traffic_model: "best_guess",
                 key: process.env.GOOGLE_MAPS_API_KEY
             },
             timeout: 8000
@@ -93,15 +132,40 @@ const getRouteDetails = async (origin, destination) => {
 
             const leg = route.legs?.[0] || {};
 
+            const durationValue = leg.duration?.value ?? 0;
+            const trafficDurationValue = leg.duration_in_traffic?.value ?? 0;
+
             return {
                 routeIndex: index,
                 distance: leg.distance?.text || "",
                 duration: leg.duration?.text || "",
                 distanceValue: leg.distance?.value ?? 0,
-                durationValue: leg.duration?.value ?? 0,
+                durationValue,
+
+                // Live conditions. Zero means Google did not return a
+                // traffic estimate (non-driving mode, or unsupported region),
+                // and the client must fall back to the free-flow duration
+                // rather than reporting "no delay".
+                trafficDuration: leg.duration_in_traffic?.text || "",
+                trafficDurationValue,
+                // Seconds of delay versus free-flow. Negative values are
+                // clamped: "arriving early because of traffic" is noise.
+                trafficDelaySeconds:
+                    trafficDurationValue && durationValue
+                        ? Math.max(0, trafficDurationValue - durationValue)
+                        : 0,
+
                 polyline: route.overview_polyline?.points || "",
                 startAddress: leg.start_address || "",
                 endAddress: leg.end_address || "",
+                summary: route.summary || "",
+
+                // Real maneuvers and road names. Turn-by-turn previously had to
+                // infer both from the overview polyline's geometry, which
+                // cannot know that a bend is a signposted junction or what the
+                // road is called.
+                steps: (leg.steps || []).slice(0, MAX_STEPS).map(normalizeStep),
+
                 safetyScore: 0,
                 riskLevel: "Unknown"
             };

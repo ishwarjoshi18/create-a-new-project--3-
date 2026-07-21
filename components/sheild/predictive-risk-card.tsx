@@ -107,6 +107,14 @@ export function PredictiveRiskCard({
             <p className="mt-0.5 text-sm font-medium leading-snug text-foreground">
               {assessment.action}
             </p>
+            {/* Every recommendation names the signal that produced it. A
+                safety instruction whose origin cannot be stated is
+                indistinguishable from a guess. */}
+            {top.why && (
+              <p className="mt-1 text-[0.68rem] leading-relaxed text-muted-foreground">
+                <span className="font-medium text-secondary">Why:</span> {top.why}
+              </p>
+            )}
           </div>
           {top.href && (
             <Link
@@ -122,23 +130,30 @@ export function PredictiveRiskCard({
 
       {/* Further recommendations */}
       {!compact && assessment.recommendations.length > 1 && (
-        <ul className="mt-3 space-y-1.5">
+        <ul className="mt-3 space-y-2">
           {assessment.recommendations.slice(1, 4).map((recommendation) => (
             <li
               key={recommendation.id}
               className="flex items-start gap-2 text-xs text-muted-foreground"
             >
               <Sparkles className="mt-0.5 size-3 shrink-0 text-secondary" />
-              {recommendation.href ? (
-                <Link
-                  to={recommendation.href}
-                  className="transition-colors hover:text-foreground"
-                >
-                  {recommendation.text}
-                </Link>
-              ) : (
-                recommendation.text
-              )}
+              <span className="min-w-0">
+                {recommendation.href ? (
+                  <Link
+                    to={recommendation.href}
+                    className="text-foreground transition-colors hover:text-secondary"
+                  >
+                    {recommendation.text}
+                  </Link>
+                ) : (
+                  <span className="text-foreground">{recommendation.text}</span>
+                )}
+                {recommendation.why && (
+                  <span className="mt-0.5 block text-[0.66rem] leading-relaxed">
+                    {recommendation.why}
+                  </span>
+                )}
+              </span>
             </li>
           ))}
         </ul>

@@ -101,7 +101,7 @@ export default function HistoryPage() {
 
       <Sidebar />
 
-      <main className={`px-4 pb-14 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
+      <main id="main" tabIndex={-1} className={`px-4 pb-14 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
         <div className="mx-auto max-w-5xl">
           <header className="flex items-center gap-3">
             <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/15 ring-1 ring-primary/40">

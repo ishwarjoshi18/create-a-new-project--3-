@@ -26,6 +26,10 @@ const BCRYPT_ROUNDS = 10;
 
 const ACTIVE_JOURNEY_STATUSES = ["Active", "Emergency"];
 
+// How far back the guardian portal can look. Enough for a replay list and an
+// emergency record without shipping a full history on every dashboard poll.
+const RECENT_JOURNEY_LIMIT = 20;
+
 // ==========================================
 // Serializers
 // ==========================================
@@ -288,6 +292,53 @@ const getGuardianDashboard = asyncHandler(async (req, res) => {
         status: { $in: ACTIVE_JOURNEY_STATUSES }
     }).lean();
 
+    // Recent journeys, so the portal can replay a completed one and show a
+    // record of past emergencies rather than only the live moment. Additive:
+    // the existing fields above are untouched.
+    //
+    // Projected deliberately. A guardian is trusted with where the person they
+    // protect is going, not with every field on the document, and the full
+    // nearby-places arrays would multiply the payload for no benefit here.
+    const recentJourneys = await Journey.find({
+        userId: user._id,
+        status: { $nin: ACTIVE_JOURNEY_STATUSES }
+    })
+        .sort({ createdAt: -1 })
+        .limit(RECENT_JOURNEY_LIMIT)
+        .select(
+            "startLocation destination travelMode status startedAt endedAt " +
+            "safeArrivalTime safeArrivalConfirmed hadEmergency emergencyTime " +
+            "emergencyResolvedAt distanceMeters durationSeconds routeDistance " +
+            "estimatedDuration safetyScore riskLevel polyline guardianIds createdAt"
+        )
+        .lean();
+
+    // Only the journeys that actually went wrong, newest first. Derived from
+    // hadEmergency, which — unlike isEmergency — is never reset on completion,
+    // so it survives as a permanent record.
+    const emergencyHistory = recentJourneys
+        .filter((journey) => journey.hadEmergency)
+        .map((journey) => ({
+            journeyId: journey._id,
+            startedAt: journey.startedAt,
+            emergencyTime: journey.emergencyTime,
+            emergencyResolvedAt: journey.emergencyResolvedAt,
+            // Null when the emergency was never marked resolved.
+            resolvedInSeconds:
+                journey.emergencyResolvedAt && journey.emergencyTime
+                    ? Math.max(
+                        0,
+                        Math.round(
+                            (new Date(journey.emergencyResolvedAt) -
+                                new Date(journey.emergencyTime)) / 1000
+                        )
+                    )
+                    : null,
+            resolvedSafely: !!journey.safeArrivalConfirmed,
+            from: journey.startLocation?.address || "",
+            to: journey.destination?.address || ""
+        }));
+
     return sendSuccess(res, {
         data: {
             guardian: {
@@ -301,7 +352,9 @@ const getGuardianDashboard = asyncHandler(async (req, res) => {
                 email: user.email,
                 phone: user.phone
             },
-            activeJourney
+            activeJourney,
+            recentJourneys,
+            emergencyHistory
         }
     });
 });

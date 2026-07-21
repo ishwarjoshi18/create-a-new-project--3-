@@ -3,6 +3,12 @@ import { useNavigate } from "react-router-dom"
 
 import { UNAUTHORIZED_EVENT, toErrorMessage } from "./api"
 import { getUser, isAuthenticated } from "./auth"
+import {
+  inspectSession,
+  recogniseDevice,
+  saveRecoveryPoint,
+  secureLogout,
+} from "./session"
 import type { User } from "./types"
 
 // ==========================================
@@ -16,22 +22,64 @@ export function useRequireAuth() {
   const navigate = useNavigate()
   const [user, setUser] = useState<User | null>(null)
   const [ready, setReady] = useState(false)
+  // True inside the last stretch before the token expires, so a page can offer
+  // a graceful re-sign-in instead of failing a request mid-journey.
+  const [expiringSoon, setExpiringSoon] = useState(false)
 
   useEffect(() => {
     if (!isAuthenticated()) {
       navigate("/login", { replace: true })
       return
     }
+
+    // An expired token used to be discovered by watching a request fail. It is
+    // now read locally first, so the session ends cleanly instead of leaving a
+    // fully rendered page that 401s on every poll.
+    const session = inspectSession("user")
+    if (!session.valid) {
+      secureLogout()
+      navigate("/login", { replace: true })
+      return
+    }
+
+    setExpiringSoon(session.expiringSoon)
+    recogniseDevice("user")
     setUser(getUser())
     setReady(true)
   }, [navigate])
 
-  // The mount check above cannot catch a token that expires mid-session, so
-  // also react to the server rejecting it.
+  // Re-check on return to the tab: a phone left in a pocket for hours is
+  // exactly how a session expires unnoticed.
+  useEffect(() => {
+    if (!ready) return
+
+    function check() {
+      if (document.visibilityState !== "visible") return
+      const session = inspectSession("user")
+      if (!session.valid) {
+        saveRecoveryPoint({ route: window.location.pathname })
+        secureLogout()
+        navigate("/login", { replace: true })
+        return
+      }
+      setExpiringSoon(session.expiringSoon)
+    }
+
+    document.addEventListener("visibilitychange", check)
+    const id = setInterval(check, 60000)
+    return () => {
+      document.removeEventListener("visibilitychange", check)
+      clearInterval(id)
+    }
+  }, [ready, navigate])
+
+  // The checks above still cannot catch a token the server rejects for another
+  // reason, so the 401 event remains the backstop.
   useEffect(() => {
     function onUnauthorized(event: Event) {
       const role = (event as CustomEvent<{ role?: string }>).detail?.role
       if (role === "guardian") return
+      saveRecoveryPoint({ route: window.location.pathname })
       navigate("/login", { replace: true })
     }
 
@@ -39,7 +87,7 @@ export function useRequireAuth() {
     return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
   }, [navigate])
 
-  return { user, ready }
+  return { user, ready, expiringSoon }
 }
 
 // ==========================================

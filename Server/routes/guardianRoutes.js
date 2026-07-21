@@ -5,6 +5,7 @@ const router = express.Router();
 const authMiddleware = require("../middleware/authMiddleware");
 const { requireRole } = require("../middleware/authMiddleware");
 const { ROLES } = require("../utils/token");
+const { loginLimiter, signupLimiter } = require("../middleware/rateLimiter");
 
 const {
     guardianSignup,
@@ -23,10 +24,10 @@ const {
 // a token in the first place. Everything else is authenticated.
 
 // Register Guardian (guardian claims their own account)
-router.post("/signup", guardianSignup);
+router.post("/signup", signupLimiter, guardianSignup);
 
 // Guardian Login
-router.post("/login", guardianLogin);
+router.post("/login", loginLimiter, guardianLogin);
 
 // Guardian Dashboard — the guardian's own dashboard only.
 // Previously open: anyone who knew or guessed a guardianId could read the

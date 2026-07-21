@@ -67,7 +67,7 @@ export default function AnalyticsPage() {
 
       <Sidebar />
 
-      <main className={`px-4 pb-14 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
+      <main id="main" tabIndex={-1} className={`px-4 pb-14 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
         <div className="mx-auto max-w-6xl">
           <header className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex items-center gap-3">

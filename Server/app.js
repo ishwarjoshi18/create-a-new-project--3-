@@ -11,6 +11,7 @@ const aiRoutes = require("./routes/aiRoutes");
 const mapsRoutes = require("./routes/mapsRoutes");
 
 const { errorHandler, notFoundHandler } = require("./middleware/errorHandler");
+const { apiLimiter } = require("./middleware/rateLimiter");
 const { sendSuccess } = require("./utils/apiResponse");
 
 const app = express();
@@ -18,6 +19,15 @@ const app = express();
 // ==========================================
 // Middlewares
 // ==========================================
+
+// Behind a reverse proxy (Render, Railway, nginx, a load balancer) every
+// request arrives from the proxy's address, so without this the rate limiters
+// would bucket the entire internet into one IP and lock everybody out at once.
+// Set TRUST_PROXY to the number of proxies in front of this app.
+if (process.env.TRUST_PROXY) {
+    const hops = Number(process.env.TRUST_PROXY);
+    app.set("trust proxy", Number.isFinite(hops) ? hops : process.env.TRUST_PROXY);
+}
 
 app.use(helmet());
 
@@ -45,6 +55,12 @@ app.get("/", (req, res) =>
 // ==========================================
 // API Routes
 // ==========================================
+//
+// A wide baseline throttle sits in front of everything. It is high enough that
+// the app's own polling and a normal session never reach it; the tight,
+// purpose-built limits live on the individual routers.
+
+app.use("/api", apiLimiter);
 
 app.use("/api/auth", authRoutes);
 

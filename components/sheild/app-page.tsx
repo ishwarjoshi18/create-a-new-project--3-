@@ -17,7 +17,7 @@ export function AppPage({
   const navigate = useNavigate()
 
   return (
-    <main className="relative isolate min-h-screen overflow-hidden bg-background px-4 py-8">
+    <main id="main" tabIndex={-1} className="relative isolate min-h-screen overflow-hidden bg-background px-4 py-8">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"

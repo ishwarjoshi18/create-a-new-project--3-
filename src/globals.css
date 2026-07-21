@@ -198,6 +198,98 @@
   border: 1px solid rgba(192, 132, 252, 0.14);
 }
 
+/* ==========================================
+   Accessibility
+   ========================================== */
+
+/* Keyboard focus. The app leaned on the browser default, which is a thin dark
+   ring that is close to invisible against this palette — so a keyboard user
+   could not tell where they were. :focus-visible only, so a mouse click does
+   not leave a ring behind. */
+:focus-visible {
+  outline: 2px solid #d8b4fe;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Skip link. First tab stop on every page: without it, reaching the main
+   content past the sidebar takes a dozen tabs on every navigation. */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 200;
+  padding: 0.6rem 1rem;
+  border-radius: 0.75rem;
+  background: #0d1230;
+  color: #f8fafc;
+  font-size: 0.875rem;
+  font-weight: 600;
+  border: 1px solid #c084fc;
+  transform: translateY(-150%);
+  transition: transform 0.18s ease-out;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* Touch targets. Pointer-coarse only, so the dense desktop layout is not
+   inflated for mouse users. WCAG 2.5.8 asks for 24px minimum; 44px is the
+   platform guidance and is what a thumb actually needs on a moving bus. */
+@media (pointer: coarse) {
+  button,
+  a[href],
+  [role="button"],
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-height: 44px;
+  }
+
+  /* Icon-only controls need width as well as height. */
+  button:not(:has(span:not([aria-hidden]))):not(:has(p)) {
+    min-width: 44px;
+  }
+}
+
+/* High contrast. The design leans on low-opacity surfaces and muted text,
+   which is exactly what forced-colours and prefers-contrast users lose. Both
+   are honoured by raising borders and text to solid values rather than by
+   shipping a second theme. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted-foreground: oklch(0.86 0.02 280);
+    --border: oklch(0.72 0.05 300);
+  }
+
+  .glass {
+    background: rgba(13, 18, 48, 0.94);
+    border-color: rgba(216, 180, 254, 0.55);
+  }
+
+  /* Decorative depth only — it reduces contrast without carrying meaning. */
+  .animate-aurora,
+  .animate-float,
+  .animate-float-slow {
+    opacity: 0.25;
+  }
+}
+
+@media (forced-colors: active) {
+  .glass {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  /* Gradient buttons render as flat blocks in forced colours, which erases the
+     label. Borders restore the boundary. */
+  button,
+  a[href] {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+}
+
 .reveal {
   opacity: 0;
   transform: translateY(28px);

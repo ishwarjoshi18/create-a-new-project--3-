@@ -40,6 +40,14 @@ export type Recommendation = {
   // Ranked: the card leads with the highest priority as "recommended action".
   priority: number
   href?: string
+  // Which signal produced this. A recommendation whose origin cannot be named
+  // is indistinguishable from a guess, so every one carries the id of the
+  // signal that raised it and a plain-language reason.
+  because: RiskSignalId
+  why: string
+  // Said aloud when the companion speaks up on its own. Absent for
+  // recommendations that are only worth reading.
+  spoken?: string
 }
 
 export type RiskAssessment = {
@@ -182,8 +190,20 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
         ? `Head to ${input.nearestSafePlace.name} — ${formatMeters(input.nearestSafePlace.meters)} away.`
         : "Stay where people are and keep your phone unlocked.",
       priority: 100,
+      because: "sos",
+      why: "An SOS is active on this journey, so the priority is reaching people and light.",
+      spoken: input.nearestSafePlace
+        ? `Emergency active. Nearest safe place is ${input.nearestSafePlace.name}, ${formatMeters(input.nearestSafePlace.meters)} away.`
+        : "Emergency active. Move towards people and light.",
     })
-    recommend({ id: "sos-guardian", text: "Call a guardian now.", priority: 95, href: "/guardian" })
+    recommend({
+      id: "sos-guardian",
+      text: "Call a guardian now.",
+      priority: 95,
+      href: "/guardian",
+      because: "sos",
+      why: "Your guardians already have your location; a voice call is the fastest way to get help moving.",
+    })
   }
 
   // ---- Route deviation ---------------------------------------------------
@@ -197,11 +217,22 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
         : "Your position no longer matches the planned route.",
       weight: distance != null && distance > 400 ? 30 : 22,
     })
-    recommend({ id: "dev-main", text: "Stay on the main road.", priority: 80 })
+    recommend({
+      id: "dev-main",
+      text: "Stay on the main road.",
+      priority: 80,
+      because: "deviation",
+      why: distance
+        ? `Your position is ${formatMeters(distance)} from the route you planned, so SHEild can no longer vouch for what is ahead.`
+        : "Your position no longer matches the planned route.",
+      spoken: "You have left the planned route. Stay on the main road.",
+    })
     recommend({
       id: "dev-switch",
       text: "Switch to a safer route from the route list.",
       priority: 62,
+      because: "deviation",
+      why: "The alternatives below were scored for safety when this journey started.",
     })
   }
 
@@ -218,6 +249,9 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       text: "Message a guardian so they know this stop is deliberate.",
       priority: 70,
       href: "/guardian",
+      because: "long-stop",
+      why: `You have not moved for ${formatMinutes(input.stoppedForMs ?? 0)}, which your guardians can see but cannot explain.`,
+      spoken: "You have been stopped for a while. Your guardians can see this.",
     })
   }
 
@@ -229,7 +263,13 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       detail: "Travelling between 10 PM and 5 AM carries higher risk.",
       weight: 12,
     })
-    recommend({ id: "night-lit", text: "Prefer well-lit main roads over shortcuts.", priority: 40 })
+    recommend({
+      id: "night-lit",
+      text: "Prefer well-lit main roads over shortcuts.",
+      priority: 40,
+      because: "night",
+      why: "It is between 10 PM and 5 AM, when footfall drops and visibility is lowest.",
+    })
   }
 
   // ---- Weather -----------------------------------------------------------
@@ -241,7 +281,14 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       detail: `${weather} on your route — visibility and stopping distance are reduced.`,
       weight: 12,
     })
-    recommend({ id: "rain-slow", text: `Heavy weather detected (${weather}). Slow down and allow extra time.`, priority: 55 })
+    recommend({
+      id: "rain-slow",
+      text: `Heavy weather detected (${weather}). Slow down and allow extra time.`,
+      priority: 55,
+      because: "rain",
+      why: `Live weather on your route reports ${weather}, which cuts visibility and lengthens stopping distance.`,
+      spoken: `${weather} on your route. Slow down and allow extra time.`,
+    })
   }
 
   // ---- Unsafe area -------------------------------------------------------
@@ -261,6 +308,8 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
         id: "safe-place",
         text: `Nearest safe place is ${input.nearestSafePlace.name} (${input.nearestSafePlace.type}), ${formatMeters(input.nearestSafePlace.meters)} away.`,
         priority: 75,
+        because: "unsafe-area",
+        why: "Measured from your live position, not from where the journey started.",
       })
     }
   }
@@ -286,6 +335,8 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       text: "Add a guardian so someone is alerted automatically.",
       priority: 85,
       href: "/guardian",
+      because: "no-guardian-ack",
+      why: "No guardian is linked, so an SOS would have nobody to reach.",
     })
   } else if (unwatched) {
     add({
@@ -299,6 +350,11 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       text: "Your guardian hasn't viewed your journey. Consider calling them.",
       priority: 65,
       href: "/guardian",
+      because: "no-guardian-ack",
+      why: runningFor
+        ? `This journey has been running ${formatMinutes(runningFor)} and no guardian has opened it.`
+        : "No guardian has opened this journey yet.",
+      spoken: "Your guardian has not viewed your journey yet.",
     })
   }
 
@@ -314,6 +370,9 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       id: "gps-open",
       text: "Move into the open so your location reaches your guardians again.",
       priority: 72,
+      because: "gps-loss",
+      why: `The last position fix is ${formatMinutes(input.gpsAgeMs ?? 0)} old, so the dot your guardians see is stale.`,
+      spoken: "GPS signal is weak. Your guardians are seeing an old location.",
     })
   }
 
@@ -329,6 +388,9 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       id: "net-signal",
       text: "Move to an area with signal, or call a guardian directly.",
       priority: 74,
+      because: "network-loss",
+      why: "Your device is offline, so nothing - not even an SOS - is reaching the server.",
+      spoken: "You are offline. Your location is not reaching your guardians.",
     })
   }
 
@@ -344,6 +406,9 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
       id: "battery",
       text: "Charge your phone or switch on battery saver.",
       priority: 48,
+      because: "low-battery",
+      why: `Battery is at ${Math.round((input.batteryLevel ?? 0) * 100)}%, and tracking ends when the phone does.`,
+      spoken: "Battery is low. Tracking stops when your phone does.",
     })
   }
 
@@ -384,6 +449,19 @@ export function assessRisk(input: PredictiveInput, now = Date.now()): RiskAssess
   // ==========================================
   // Narrative
   // ==========================================
+
+  // Where the nearest help actually is, offered whenever it is known rather
+  // than only once something has already gone wrong. It ranks below every
+  // active-risk recommendation, so it informs without crowding them out.
+  if (input.nearestSafePlace && !recommendations.some((r) => r.id === "safe-place")) {
+    recommend({
+      id: "nearest-help",
+      text: `Nearest ${input.nearestSafePlace.type.toLowerCase()}: ${input.nearestSafePlace.name}, ${formatMeters(input.nearestSafePlace.meters)} away.`,
+      priority: 20,
+      because: "unsafe-area",
+      why: "Measured from your live position along this route, so it stays true as you move.",
+    })
+  }
 
   recommendations.sort((a, b) => b.priority - a.priority)
 
@@ -497,4 +575,48 @@ export const RISK_ORDER: RiskLevel[] = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 export function isEscalation(from: RiskLevel | null, to: RiskLevel): boolean {
   if (!from) return false
   return RISK_ORDER.indexOf(to) > RISK_ORDER.indexOf(from)
+}
+
+// ==========================================
+// Proactive monitoring
+// ==========================================
+
+export type CompanionAlert = {
+  signal: RiskSignal
+  recommendation: Recommendation
+  spoken: string
+}
+
+/**
+ * Signals that have appeared since the last assessment, paired with the
+ * recommendation each one produced.
+ *
+ * This is what makes the companion proactive rather than a panel you have to
+ * remember to read: it fires on the *transition* into a condition, so a risk
+ * that stays true does not nag, and one that clears and returns speaks again.
+ */
+export function newAlerts(
+  assessment: RiskAssessment,
+  previouslyActive: Set<RiskSignalId>,
+): CompanionAlert[] {
+  const out: CompanionAlert[] = []
+
+  for (const signal of assessment.reasoning) {
+    if (previouslyActive.has(signal.id)) continue
+
+    const recommendation = assessment.recommendations.find(
+      (r) => r.because === signal.id && r.spoken,
+    )
+    if (!recommendation?.spoken) continue
+
+    out.push({ signal, recommendation, spoken: recommendation.spoken })
+  }
+
+  // Heaviest signal first, so the most serious thing is said first when
+  // several appear together.
+  return out.sort((a, b) => b.signal.weight - a.signal.weight)
+}
+
+export function activeSignals(assessment: RiskAssessment): Set<RiskSignalId> {
+  return new Set(assessment.reasoning.map((signal) => signal.id))
 }

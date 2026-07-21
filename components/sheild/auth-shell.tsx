@@ -11,7 +11,7 @@ export function AuthShell({
   badge?: string
 }) {
   return (
-    <main className="relative isolate flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background px-4 py-16">
+    <main id="main" tabIndex={-1} className="relative isolate flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background px-4 py-16">
       {/* Aurora gradients matching the landing page */}
       <div
         aria-hidden="true"

@@ -13,8 +13,6 @@ import {
   Sparkles,
   AlertTriangle,
   Navigation2,
-  Building2,
-  Cross,
 } from "lucide-react"
 import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import {
@@ -44,10 +42,34 @@ import {
   NavStats,
   TurnBanner,
 } from "@/components/sheild/navigation-ui"
+import {
+  ArrivalOverlay,
+  EtaStrip,
+  RouteOverview,
+  StepBanner,
+  TrafficPill,
+} from "@/components/sheild/navigation-hud"
+import {
+  ANNOUNCE_GATES,
+  arrivalClock,
+  buildStepInstruction,
+  dueGate,
+  indexSteps,
+  locateInSteps,
+  readTraffic,
+} from "@/lib/steps"
 import { NotificationCenter } from "@/components/sheild/notification-center"
 import { PredictiveRiskCard } from "@/components/sheild/predictive-risk-card"
 import { VoiceCommandBar } from "@/components/sheild/voice-command-bar"
 import { ConnectionPill } from "@/components/sheild/live-alert-feed"
+import {
+  AcknowledgementStatus,
+  EmergencyTimer,
+  EvidenceTimeline,
+  HelpCard as EmergencyHelpCard,
+  RecordingPlaceholder,
+  type EvidenceEntry,
+} from "@/components/sheild/emergency-panel"
 import { api, ApiError, toErrorMessage } from "@/lib/api"
 import {
   buildInstruction,
@@ -77,10 +99,13 @@ import {
 import {
   GPS_STALE_MS,
   LONG_STOP_MS,
+  activeSignals,
   isEscalation,
+  newAlerts,
   usePredictiveRisk,
   type PredictiveInput,
   type RiskLevel,
+  type RiskSignalId,
 } from "@/lib/predictive"
 import { useVoiceCommand } from "@/lib/voice-commands"
 import { reverseGeocode } from "@/lib/geo"
@@ -107,6 +132,9 @@ const RT_LOCATION_MS = 5000
 const RT_TELEMETRY_MS = 20000
 // Movement under this between fixes reads as "stationary" rather than travel.
 const MOVEMENT_METERS = 40
+// Close enough to the destination to call it an arrival. Generous enough that
+// urban GPS error does not withhold it, tight enough not to fire a block early.
+const ARRIVAL_METERS = 45
 
 export default function LiveTrackingPage() {
   const navigate = useNavigate()
@@ -451,6 +479,11 @@ export default function LiveTrackingPage() {
   const [following, setFollowing] = useState(true)
   const [voiceOn, setVoiceOn] = useState(false)
   const [currentRoad, setCurrentRoad] = useState<string | null>(null)
+  const [overviewOpen, setOverviewOpen] = useState(false)
+  // Shown once on arrival. Dismissing it must not re-arm the overlay, or it
+  // would reappear on the next GPS tick while someone is trying to act.
+  const [arrivalShown, setArrivalShown] = useState(false)
+  const [arrivalOpen, setArrivalOpen] = useState(false)
   const mapControls = useRef<MapControls | null>(null)
 
   // Live sensors. The geolocation watch reuses the permission tracking already
@@ -493,6 +526,32 @@ export default function LiveTrackingPage() {
     [activePolyline, livePosition, straightLineRemaining],
   )
 
+  // ==========================================
+  // Step-based turn-by-turn
+  // ==========================================
+  //
+  // Directions steps carry real maneuvers and real road names. When the active
+  // route has them they drive navigation; the geometry-derived `nav` above
+  // stays as the fallback for journeys recorded before this build and for
+  // routes created while Maps billing was off.
+
+  const routeSteps = activeRoute?.steps ?? []
+  const hasSteps = routeSteps.length > 0
+
+  // Decoding every step polyline on each GPS tick would be wasteful, so the
+  // index is built once per route.
+  const indexedSteps = useMemo(() => indexSteps(routeSteps), [routeSteps])
+
+  const stepPosition = useMemo(
+    () => (hasSteps ? locateInSteps(indexedSteps, livePosition) : null),
+    [hasSteps, indexedSteps, livePosition],
+  )
+
+  const stepInstruction = useMemo(
+    () => buildStepInstruction(stepPosition, indexedSteps),
+    [stepPosition, indexedSteps],
+  )
+
   const instruction = useMemo(
     () =>
       buildInstruction({
@@ -504,18 +563,50 @@ export default function LiveTrackingPage() {
     [nav, currentRoad],
   )
 
+  // Distance still to travel ALONG THE ROUTE. Distinct from the straight-line
+  // `remainingMeters` further down, which pairs with a straight-line total to
+  // drive the progress bar — mixing the two would make progress jump.
+  const routeRemainingMeters = stepPosition?.remainingMeters ?? nav.remainingMeters
+  const spokenInstruction = stepInstruction?.speech ?? instruction.speech
+
   const speedKmh = toKmh(telemetry.speedMps)
+
+  // Live traffic, straight from Directions' duration_in_traffic. Reports
+  // "unavailable" rather than "clear" when Google returned no traffic model.
+  const traffic = useMemo(
+    () =>
+      readTraffic(
+        activeRoute?.durationValue ?? journey?.durationSeconds,
+        activeRoute?.trafficDurationValue ?? journey?.trafficDurationSeconds,
+      ),
+    [activeRoute, journey?.durationSeconds, journey?.trafficDurationSeconds],
+  )
 
   const navEta = useMemo(
     () =>
       estimateEta({
-        remainingMeters: nav.remainingMeters,
+        remainingMeters: routeRemainingMeters,
         speedMps: telemetry.speedMps,
-        routeDurationSeconds: activeRoute?.durationValue ?? journey?.durationSeconds,
+        // Prefer the traffic-aware duration: pacing the ETA off free-flow time
+        // is what makes a navigation app promise an arrival it cannot meet.
+        routeDurationSeconds:
+          activeRoute?.trafficDurationValue ||
+          journey?.trafficDurationSeconds ||
+          activeRoute?.durationValue ||
+          journey?.durationSeconds,
         routeDistanceMeters: activeRoute?.distanceValue ?? journey?.distanceMeters,
       }),
-    [nav.remainingMeters, telemetry.speedMps, activeRoute, journey],
+    [routeRemainingMeters, telemetry.speedMps, activeRoute, journey],
   )
+
+  // Steps carry their own per-step durations, which beat a distance-scaled
+  // estimate once the traveller is partway through the route.
+  const etaSeconds =
+    stepPosition && stepPosition.remainingSeconds > 0
+      ? stepPosition.remainingSeconds
+      : navEta
+
+  const arrivalAt = useMemo(() => arrivalClock(etaSeconds, now), [etaSeconds, now])
 
   // Nearest safe place, measured from the live position rather than the route
   // start, so the AI companion can state a distance that is actually true now.
@@ -676,6 +767,38 @@ export default function LiveTrackingPage() {
     })
   }, [assessment.level, assessment.action, journeyId, broadcast])
 
+  // The companion speaks up on its own the moment a condition appears, rather
+  // than waiting to be read. It fires on the TRANSITION into a signal, so a
+  // risk that stays true does not nag — and each announcement carries the
+  // reason it was raised, into the notification centre as well as out loud.
+  const activeSignalsRef = useRef<Set<RiskSignalId>>(new Set())
+  useEffect(() => {
+    if (!journeyId) {
+      activeSignalsRef.current = new Set()
+      return
+    }
+
+    const fresh = newAlerts(assessment, activeSignalsRef.current)
+    activeSignalsRef.current = activeSignals(assessment)
+
+    if (!fresh.length) return
+
+    for (const alert of fresh) {
+      notify("ai-recommendation", {
+        title: alert.signal.label,
+        body: `${alert.recommendation.text} — ${alert.recommendation.why}`,
+        category: "ai",
+        tone: alert.signal.weight >= 20 ? "warning" : "info",
+      })
+    }
+
+    // Only the most serious is spoken. Reading four alerts aloud back-to-back
+    // is how a co-pilot becomes something you mute.
+    if (voiceOn) {
+      speak(fresh[0].spoken, { force: true, interrupt: true })
+    }
+  }, [assessment, journeyId, voiceOn])
+
   // ==========================================
   // Streaming to guardians
   // ==========================================
@@ -745,11 +868,51 @@ export default function LiveTrackingPage() {
   // Voice guidance
   // ==========================================
 
+  // Staged announcements, the way real navigation speaks: a maneuver is called
+  // out at 2 km, 1 km, 500 m, 200 m and again on approach — once each — rather
+  // than re-read on every GPS tick. Without gates the same sentence repeats
+  // every few seconds, which is why the old version leaned on speech.ts's
+  // 12-second dedupe to stay bearable.
+  const firedGatesRef = useRef<{ stepIndex: number; fired: Set<number> }>({
+    stepIndex: -1,
+    fired: new Set(),
+  })
+
   useEffect(() => {
-    if (!voiceOn || !journeyId) return
+    if (!voiceOn || !journeyId || !stepInstruction || !stepPosition) return
+
+    // A new maneuver resets the ladder.
+    if (firedGatesRef.current.stepIndex !== stepPosition.index) {
+      firedGatesRef.current = { stepIndex: stepPosition.index, fired: new Set() }
+    }
+
+    if (stepInstruction.kind === "arrive") {
+      const { fired } = firedGatesRef.current
+      if (!fired.has(0)) {
+        fired.add(0)
+        speak(stepInstruction.speech, { force: true })
+      }
+      return
+    }
+
+    const gate = dueGate(stepInstruction.distanceMeters, firedGatesRef.current.fired)
+    if (gate == null) return
+
+    // Mark every looser gate as spent too: crossing 200 m directly from 900 m
+    // (a GPS gap, a tunnel) must not queue up four announcements at once.
+    for (const candidate of ANNOUNCE_GATES) {
+      if (candidate >= gate) firedGatesRef.current.fired.add(candidate)
+    }
+
+    speak(stepInstruction.speech, { force: true })
+  }, [voiceOn, journeyId, stepInstruction, stepPosition])
+
+  // Fallback for journeys with no step data: the original behaviour, unchanged.
+  useEffect(() => {
+    if (!voiceOn || !journeyId || hasSteps) return
     if (instruction.kind === "straight" && instruction.distanceMeters == null) return
     speak(instruction.speech)
-  }, [voiceOn, journeyId, instruction])
+  }, [voiceOn, journeyId, instruction, hasSteps])
 
   useEffect(() => {
     if (!voiceOn || !nav.offRoute) return
@@ -889,6 +1052,129 @@ export default function LiveTrackingPage() {
   }
 
   // ==========================================
+  // Emergency evidence
+  // ==========================================
+  //
+  // A running record of what SHEild actually observed during an emergency.
+  // Only real events are written: no inferred detail, and nothing is invented
+  // to fill the timeline out.
+
+  const [evidence, setEvidence] = useState<EvidenceEntry[]>([])
+  const [captureArmed, setCaptureArmed] = useState(false)
+  const evidenceSeqRef = useRef(0)
+
+  const recordEvidence = useCallback(
+    (kind: EvidenceEntry["kind"], label: string, detail?: string) => {
+      evidenceSeqRef.current += 1
+      const at = Date.now()
+      setEvidence((previous) =>
+        [
+          ...previous,
+          { id: `${at}-${evidenceSeqRef.current}`, kind, label, detail, at },
+        ].slice(-60),
+      )
+    },
+    [],
+  )
+
+  const emergencyStartedAt = journey?.emergencyTime
+    ? new Date(journey.emergencyTime).getTime()
+    : null
+
+  // Opening entry, written once when the emergency begins.
+  const emergencyLoggedRef = useRef(false)
+  useEffect(() => {
+    if (!emergency) {
+      emergencyLoggedRef.current = false
+      setEvidence([])
+      setCaptureArmed(false)
+      return
+    }
+    if (emergencyLoggedRef.current) return
+    emergencyLoggedRef.current = true
+
+    recordEvidence(
+      "sos",
+      "Emergency SOS raised",
+      journey?.currentLocation?.address
+        ? `Last known position: ${journey.currentLocation.address}`
+        : undefined,
+    )
+  }, [emergency, journey?.currentLocation?.address, recordEvidence])
+
+  // Position fixes while the emergency runs. Throttled to one entry a minute:
+  // a timeline with a line every five seconds is unreadable.
+  const lastEvidenceFixRef = useRef(0)
+  useEffect(() => {
+    if (!emergency || !livePosition) return
+    const at = Date.now()
+    if (at - lastEvidenceFixRef.current < 60000) return
+    lastEvidenceFixRef.current = at
+
+    recordEvidence(
+      "location",
+      "Position recorded",
+      `${livePosition.lat.toFixed(5)}, ${livePosition.lng.toFixed(5)}${
+        currentRoad ? ` · ${currentRoad}` : ""
+      }`,
+    )
+  }, [emergency, livePosition, currentRoad, recordEvidence])
+
+  useEffect(() => {
+    if (!emergency) return
+    recordEvidence(
+      "network",
+      network.online ? "Connection restored" : "Connection lost",
+      network.online
+        ? "Live location is reaching your guardians again."
+        : "Location updates stopped reaching your guardians.",
+    )
+  }, [emergency, network.online, recordEvidence])
+
+  useEffect(() => {
+    if (!emergency || !acknowledged) return
+    recordEvidence(
+      "guardian",
+      `${acknowledged.name} acknowledged the emergency`,
+      "They have your live location open.",
+    )
+  }, [emergency, acknowledged, recordEvidence])
+
+  function toggleCapture(next: boolean) {
+    setCaptureArmed(next)
+    recordEvidence(
+      "recording",
+      next ? "Capture marked as started" : "Capture marked as stopped",
+      next
+        ? "SHEild is not recording audio or video — this is a timestamp."
+        : undefined,
+    )
+  }
+
+  // ==========================================
+  // Arrival
+  // ==========================================
+  //
+  // Fires from the live position rather than from the "I've arrived" button,
+  // so reaching the destination is acknowledged even when the phone is in a
+  // pocket. Suppressed during an emergency: a celebration is the wrong thing
+  // to put on screen while an SOS is live.
+
+  useEffect(() => {
+    if (!journeyId || arrivalShown || emergency) return
+    if (routeRemainingMeters > 0 && routeRemainingMeters <= ARRIVAL_METERS) {
+      setArrivalShown(true)
+      setArrivalOpen(true)
+      if (voiceOn) {
+        speak("You have arrived at your destination.", {
+          force: true,
+          interrupt: true,
+        })
+      }
+    }
+  }, [journeyId, routeRemainingMeters, arrivalShown, emergency, voiceOn])
+
+  // ==========================================
   // Voice commands
   // ==========================================
   //
@@ -1009,7 +1295,7 @@ export default function LiveTrackingPage() {
       <Sidebar />
       <NotificationCenter topOffset="top-20 lg:top-24" />
 
-      <main className={`px-4 pb-4 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
+      <main id="main" tabIndex={-1} className={`px-4 pb-4 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
         <div className="mx-auto max-w-7xl">
           {/* Emergency banner */}
           {emergency && (
@@ -1018,7 +1304,7 @@ export default function LiveTrackingPage() {
                 <span className="absolute inset-0 animate-pulse-ring rounded-xl bg-rose-500/30" />
                 <Siren className="relative size-4 text-rose-300" />
               </span>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-rose-100">
                   Emergency mode active
                 </p>
@@ -1028,6 +1314,9 @@ export default function LiveTrackingPage() {
                   highlighted below.
                 </p>
               </div>
+              {/* How long this has been running is the first thing anyone
+                  responding asks. */}
+              <EmergencyTimer startedAt={emergencyStartedAt} className="shrink-0" />
             </div>
           )}
 
@@ -1098,14 +1387,23 @@ export default function LiveTrackingPage() {
                   className="h-full w-full"
                 />
 
-                {/* Turn banner */}
+                {/* Maneuver banner. Real Directions steps when the route has
+                    them; the geometry-derived banner otherwise. */}
                 <div className="pointer-events-none absolute inset-x-3 top-3 z-[500]">
-                  <TurnBanner
-                    instruction={instruction}
-                    currentRoad={currentRoad}
-                    offRoute={nav.offRoute}
-                    emergency={emergency}
-                  />
+                  {stepInstruction && !nav.offRoute ? (
+                    <StepBanner
+                      instruction={stepInstruction}
+                      currentRoad={currentRoad}
+                      emergency={emergency}
+                    />
+                  ) : (
+                    <TurnBanner
+                      instruction={instruction}
+                      currentRoad={currentRoad}
+                      offRoute={nav.offRoute}
+                      emergency={emergency}
+                    />
+                  )}
                 </div>
 
                 <MapControlCluster
@@ -1125,9 +1423,33 @@ export default function LiveTrackingPage() {
                   onToggleVoice={toggleVoice}
                   voiceSupported={isSpeechSupported()}
                 />
+
+                {/* Route overview, over the map so the step list can be read
+                    against the route it describes. */}
+                {overviewOpen && hasSteps && (
+                  <div className="absolute inset-x-3 bottom-3 z-[520]">
+                    <RouteOverview
+                      steps={routeSteps}
+                      activeIndex={stepPosition?.index ?? 0}
+                      onClose={() => setOverviewOpen(false)}
+                    />
+                  </div>
+                )}
               </div>
-              <div className="border-t border-border/60 px-4 py-2.5">
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5">
                 <MapLegend kinds={legendKinds} />
+                {hasSteps && (
+                  <button
+                    type="button"
+                    onClick={() => setOverviewOpen((v) => !v)}
+                    aria-expanded={overviewOpen}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[0.7rem] font-medium text-muted-foreground transition-colors hover:border-secondary/50 hover:text-foreground"
+                  >
+                    <RouteIcon className="size-3" />
+                    {overviewOpen ? "Hide steps" : `${routeSteps.length} steps`}
+                  </button>
+                )}
               </div>
             </div>
 
@@ -1135,13 +1457,23 @@ export default function LiveTrackingPage() {
             <BottomSheet
               emergency={emergency}
               summary={
-                <NavStats
-                  etaSeconds={navEta}
-                  remainingMeters={nav.remainingMeters}
-                  speedKmh={speedKmh}
-                  safetyScore={safetyScore}
-                  tone={tone.text}
-                />
+                hasSteps ? (
+                  <EtaStrip
+                    etaSeconds={etaSeconds}
+                    arrivalAt={arrivalAt}
+                    remainingMeters={routeRemainingMeters}
+                    speedKmh={speedKmh}
+                    traffic={traffic}
+                  />
+                ) : (
+                  <NavStats
+                    etaSeconds={navEta}
+                    remainingMeters={nav.remainingMeters}
+                    speedKmh={speedKmh}
+                    safetyScore={safetyScore}
+                    tone={tone.text}
+                  />
+                )
               }
             >
               <div className="space-y-4 pt-2">
@@ -1282,32 +1614,40 @@ export default function LiveTrackingPage() {
                   </div>
                 )}
 
-                {/* Emergency shortcuts */}
-                {emergency && (nearestPolice || nearestHospital) && (
-                  <div className="space-y-2">
-                    <h2 className="text-[0.65rem] font-semibold uppercase tracking-wide text-rose-200">
-                      Nearest help
-                    </h2>
-                    {nearestPolice && (
-                      <EmergencyPlace
-                        icon={<Building2 className="size-4" />}
-                        color="#60A5FA"
-                        name={nearestPolice.name}
-                        address={nearestPolice.address}
-                        lat={nearestPolice.latitude}
-                        lng={nearestPolice.longitude}
+                {/* Emergency response */}
+                {emergency && (
+                  <div className="space-y-3">
+                    <AcknowledgementStatus
+                      acknowledged={acknowledged}
+                      guardiansOnline={guardiansOnline}
+                    />
+
+                    <div className="space-y-2">
+                      <h2 className="text-[0.65rem] font-semibold uppercase tracking-wide text-rose-200">
+                        Nearest help
+                      </h2>
+                      <EmergencyHelpCard
+                        kind="police"
+                        place={nearestPolice}
+                        tel="100"
+                        fromLat={livePosition?.lat}
+                        fromLng={livePosition?.lng}
                       />
-                    )}
-                    {nearestHospital && (
-                      <EmergencyPlace
-                        icon={<Cross className="size-4" />}
-                        color="#F87171"
-                        name={nearestHospital.name}
-                        address={nearestHospital.address}
-                        lat={nearestHospital.latitude}
-                        lng={nearestHospital.longitude}
+                      <EmergencyHelpCard
+                        kind="hospital"
+                        place={nearestHospital}
+                        tel="108"
+                        fromLat={livePosition?.lat}
+                        fromLng={livePosition?.lng}
                       />
-                    )}
+                    </div>
+
+                    <RecordingPlaceholder
+                      armed={captureArmed}
+                      onToggle={toggleCapture}
+                    />
+
+                    <EvidenceTimeline entries={evidence} />
                   </div>
                 )}
 
@@ -1445,6 +1785,17 @@ export default function LiveTrackingPage() {
 
       {/* Hands-free control, for when the phone is in a pocket or a bag. */}
       <VoiceCommandBar />
+
+      {arrivalOpen && (
+        <ArrivalOverlay
+          destination={journey.destination?.address}
+          onConfirm={() => {
+            setArrivalOpen(false)
+            void completeJourney()
+          }}
+          onDismiss={() => setArrivalOpen(false)}
+        />
+      )}
     </div>
   )
 }
@@ -1453,7 +1804,7 @@ function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="relative isolate min-h-screen overflow-x-hidden bg-background">
       <Sidebar />
-      <main className={`px-4 pb-10 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
+      <main id="main" tabIndex={-1} className={`px-4 pb-10 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
         <div className="mx-auto max-w-7xl">{children}</div>
       </main>
     </div>
@@ -1525,50 +1876,6 @@ function Tile({
       >
         {value}
       </span>
-    </div>
-  )
-}
-
-function EmergencyPlace({
-  icon,
-  color,
-  name,
-  address,
-  lat,
-  lng,
-}: {
-  icon: React.ReactNode
-  color: string
-  name: string
-  address?: string
-  lat: number | null
-  lng: number | null
-}) {
-  return (
-    <div className="flex items-start gap-3 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3">
-      <span
-        className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg"
-        style={{ background: `${color}22`, color }}
-      >
-        {icon}
-      </span>
-      <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium text-foreground">{name}</p>
-        {address && (
-          <p className="truncate text-xs text-muted-foreground">{address}</p>
-        )}
-      </div>
-      {lat != null && lng != null && (
-        <a
-          href={`https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`}
-          target="_blank"
-          rel="noreferrer"
-          className="shrink-0 rounded-lg border border-rose-400/40 p-1.5 text-rose-200 transition-colors hover:bg-rose-500/20"
-          aria-label={`Directions to ${name}`}
-        >
-          <Navigation2 className="size-3.5" />
-        </a>
-      )}
     </div>
   )
 }

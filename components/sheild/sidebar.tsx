@@ -23,8 +23,8 @@ import {
 } from "lucide-react"
 
 import { NotificationInbox } from "@/components/sheild/notification-inbox"
-import { clearAllSessions, getUser } from "@/lib/auth"
-import { disconnectRealtime } from "@/lib/realtime"
+import { getUser } from "@/lib/auth"
+import { secureLogout } from "@/lib/session"
 import { cn } from "@/lib/utils"
 
 type NavItem = {
@@ -292,11 +292,9 @@ function SidebarFooter() {
 
   function handleLogout() {
     setLoggingOut(true)
-    // The socket authenticates with the stored token, so it has to be torn
-    // down here or it would keep reconnecting on a session that no longer
-    // exists.
-    disconnectRealtime()
-    clearAllSessions()
+    // Clears both sessions, the live socket, the notification feed and every
+    // session-scoped key — not just the two auth entries.
+    secureLogout()
     navigate("/", { replace: true })
   }
 

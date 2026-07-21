@@ -5,7 +5,7 @@
 // stack in notification-center.tsx is unchanged and still handles the moment
 // an alert arrives; this is where it goes afterwards.
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import {
   Bell,
   BellOff,
@@ -68,6 +68,9 @@ const TONE_ICON: Record<NotificationTone, React.ReactNode> = {
 
 type Filter = "all" | "unread" | NotificationCategory
 
+// How many rows render before "show more".
+const PAGE_SIZE = 20
+
 export function NotificationInbox({
   className,
   // The panel is wider than the sidebar rail it sometimes hangs off, so it can
@@ -115,11 +118,25 @@ export function NotificationInbox({
     return byCategory
   }, [all])
 
-  const visible = useMemo(() => {
+  const matching = useMemo(() => {
     if (filter === "all") return all
     if (filter === "unread") return all.filter((n) => !n.read)
     return all.filter((n) => n.category === filter)
   }, [all, filter])
+
+  // The feed holds up to 100 entries. Rendering all of them rebuilt a
+  // hundred rows on every notification — during a journey that is every few
+  // seconds — for rows nobody had scrolled to. A page at a time keeps the
+  // panel cheap without hiding anything.
+  const [shown, setShown] = useState(PAGE_SIZE)
+
+  // Any filter change starts the list over.
+  useEffect(() => {
+    setShown(PAGE_SIZE)
+  }, [filter])
+
+  const visible = useMemo(() => matching.slice(0, shown), [matching, shown])
+  const remaining = matching.length - visible.length
 
   return (
     <div ref={panelRef} className={cn("relative", className)}>
@@ -235,11 +252,23 @@ export function NotificationInbox({
                 </p>
               </div>
             ) : (
-              <ul className="divide-y divide-border/45">
-                {visible.map((notification) => (
-                  <NotificationRow key={notification.id} notification={notification} />
-                ))}
-              </ul>
+              <>
+                <ul className="divide-y divide-border/45">
+                  {visible.map((notification) => (
+                    <NotificationRow key={notification.id} notification={notification} />
+                  ))}
+                </ul>
+                {remaining > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShown((n) => n + PAGE_SIZE)}
+                    className="w-full border-t border-border/45 px-4 py-2.5 text-xs font-medium text-secondary transition-colors hover:bg-white/[0.04]"
+                  >
+                    Show {Math.min(remaining, PAGE_SIZE)} more
+                    <span className="text-muted-foreground"> · {remaining} older</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -284,7 +313,11 @@ function Chip({
   )
 }
 
-function NotificationRow({ notification }: { notification: AppNotification }) {
+const NotificationRow = memo(function NotificationRow({
+  notification,
+}: {
+  notification: AppNotification
+}) {
   return (
     <li>
       <button
@@ -334,7 +367,7 @@ function NotificationRow({ notification }: { notification: AppNotification }) {
       </button>
     </li>
   )
-}
+})
 
 // Timestamps are shown on every alert: "when" is the first thing a guardian
 // asks. Recent items read as relative time, older ones as a clock time.

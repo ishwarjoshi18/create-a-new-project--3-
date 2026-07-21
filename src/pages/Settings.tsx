@@ -13,13 +13,21 @@ import {
   Check,
   Users,
   Trash2,
+  Smartphone,
 } from "lucide-react"
 
 import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import { Particles } from "@/components/sheild/particles"
 import { PageLoader } from "@/components/sheild/states"
 import { useToast } from "@/components/sheild/toast"
-import { clearAllSessions } from "@/lib/auth"
+import {
+  forgetDevice,
+  getDeviceId,
+  inspectSession,
+  listDevices,
+  secureLogout,
+  type KnownDevice,
+} from "@/lib/session"
 import { useRequireAuth } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
 
@@ -37,6 +45,16 @@ export default function SettingsPage() {
 
   const [theme, setTheme] = useState<Theme>("dark")
   const [loggingOut, setLoggingOut] = useState(false)
+  const [devices, setDevices] = useState<KnownDevice[]>([])
+
+  // Read once on mount: neither the device list nor the token's expiry changes
+  // while this page is open.
+  const thisDeviceId = getDeviceId()
+  const session = inspectSession("user")
+
+  useEffect(() => {
+    setDevices(listDevices())
+  }, [])
 
   useEffect(() => {
     const stored = localStorage.getItem(THEME_KEY)
@@ -52,7 +70,7 @@ export default function SettingsPage() {
 
   function handleLogout() {
     setLoggingOut(true)
-    clearAllSessions()
+    secureLogout()
     navigate("/", { replace: true })
   }
 
@@ -70,7 +88,7 @@ export default function SettingsPage() {
 
       <Sidebar />
 
-      <main className={`px-4 pb-14 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
+      <main id="main" tabIndex={-1} className={`px-4 pb-14 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
         <div className="mx-auto max-w-3xl">
           <header className="flex items-center gap-3">
             <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/15 ring-1 ring-primary/40">
@@ -223,6 +241,82 @@ export default function SettingsPage() {
                 {user.sheildId}
               </p>
             )}
+          </Section>
+
+          <Section
+            icon={<Smartphone className="size-4" />}
+            title="Devices & session"
+            desc="Where you're signed in, and how long this session lasts."
+          >
+            {/* Session lifetime, read from the token itself. It used to be
+                discovered only when a request started failing. */}
+            <div className="rounded-xl border border-border bg-input/25 p-4">
+              <p className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-foreground">
+                This session
+                {session.expiringSoon && (
+                  <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[0.65rem] font-semibold text-amber-300">
+                    Expiring soon
+                  </span>
+                )}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {session.expiresAt
+                  ? `Signs out automatically ${new Date(session.expiresAt).toLocaleString()}.`
+                  : "This token carries no expiry claim, so the server decides when it ends."}
+              </p>
+              <p className="mt-2 text-[0.68rem] leading-relaxed text-muted-foreground">
+                Signing out clears this device completely. It cannot revoke a
+                token already copied off it — that needs a server-side session
+                store, which SHEild does not have yet.
+              </p>
+            </div>
+
+            <div className="mt-3 space-y-2">
+              {devices.map((device) => (
+                <div
+                  key={device.id}
+                  className="flex items-start gap-3 rounded-xl border border-border bg-input/25 p-3"
+                >
+                  <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-secondary ring-1 ring-primary/40">
+                    <Smartphone className="size-4" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-foreground">
+                      {device.name}
+                      {device.id === thisDeviceId && (
+                        <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[0.62rem] font-semibold text-emerald-300">
+                          This device
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-[0.68rem] text-muted-foreground">
+                      {device.role === "guardian" ? "Guardian account" : "User account"}
+                      {" · first used "}
+                      {new Date(device.firstSeen).toLocaleDateString()}
+                    </p>
+                  </div>
+                  {device.id !== thisDeviceId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        forgetDevice(device.id)
+                        setDevices(listDevices())
+                        toast.success("Device forgotten")
+                      }}
+                      className="shrink-0 rounded-lg border border-border px-2.5 py-1.5 text-[0.68rem] font-medium text-muted-foreground transition-colors hover:border-rose-500/40 hover:text-rose-200"
+                    >
+                      Forget
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <p className="mt-3 text-[0.68rem] leading-relaxed text-muted-foreground">
+              Devices are recognised by a random id stored in this browser, not
+              by fingerprinting. Clearing your browser data makes it look like a
+              new device, and this list is local to it.
+            </p>
           </Section>
         </div>
       </main>

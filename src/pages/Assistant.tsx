@@ -91,7 +91,7 @@ export default function AssistantPage() {
 
   if (!checked) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-background">
+      <main id="main" tabIndex={-1} className="flex min-h-screen items-center justify-center bg-background">
         <div className="size-10 animate-spin rounded-full border-2 border-primary/30 border-t-secondary" />
       </main>
     )

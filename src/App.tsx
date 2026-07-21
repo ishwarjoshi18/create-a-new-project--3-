@@ -31,6 +31,12 @@ const NotFound = lazy(() => import("./pages/NotFound"))
 export default function App() {
   return (
     <>
+      {/* First tab stop on every page. Without it, a keyboard user crosses the
+          entire sidebar before reaching the content, on every navigation. */}
+      <a href="#main" className="skip-link">
+        Skip to main content
+      </a>
+
       <Suspense fallback={<PageLoader />}>
         <Routes>
           <Route path="/" element={<Home />} />

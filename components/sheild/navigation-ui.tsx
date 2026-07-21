@@ -12,7 +12,6 @@ import {
   Plus,
   Minus,
   LocateFixed,
-  Navigation2,
   Volume2,
   VolumeX,
   AlertTriangle,
@@ -22,6 +21,7 @@ import {
   ShieldCheck,
 } from "lucide-react"
 
+import { CompassRose } from "@/components/sheild/navigation-hud"
 import { cn } from "@/lib/utils"
 import { formatDistance, formatDuration } from "@/lib/geo"
 import type { Instruction, TurnKind } from "@/lib/navigation"
@@ -152,17 +152,11 @@ export function MapControlCluster({
 
       {/* Compass: the needle shows the device heading; tapping frames the
           whole route again. Leaflet renders north-up, so this reports
-          direction rather than rotating the map. */}
-      <ControlButton onClick={onFitRoute} label="Show whole route">
-        <span className="relative flex size-4 items-center justify-center">
-          <Navigation2
-            className="size-4 transition-transform duration-300"
-            style={
-              heading != null ? { transform: `rotate(${heading}deg)` } : undefined
-            }
-          />
-        </span>
-      </ControlButton>
+          direction rather than rotating the map.
+          Lives inside the cluster rather than in its own corner stack —
+          two absolutely positioned stacks at top-right drew on top of
+          each other. */}
+      <CompassRose heading={heading} onClick={onFitRoute} />
 
       <div className="pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-border bg-[#0d1230]/95 backdrop-blur-xl">
         <button

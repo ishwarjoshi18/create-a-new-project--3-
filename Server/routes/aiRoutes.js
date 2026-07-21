@@ -3,6 +3,7 @@ const express = require("express");
 const router = express.Router();
 
 const authMiddleware = require("../middleware/authMiddleware");
+const { aiLimiter } = require("../middleware/rateLimiter");
 
 const {
     analyzeJourneyRisk,
@@ -24,15 +25,15 @@ const {
 router.get("/status", authMiddleware, getStatus);
 
 // Phase 1 — pre-journey risk analysis (creates nothing)
-router.post("/journey-risk", authMiddleware, analyzeJourneyRisk);
+router.post("/journey-risk", authMiddleware, aiLimiter, analyzeJourneyRisk);
 
 // Phase 2 — safety assistant
-router.post("/assistant", authMiddleware, askAssistant);
+router.post("/assistant", authMiddleware, aiLimiter, askAssistant);
 
 // Phase 3 — post-journey summary
-router.get("/journey/:journeyId/summary", authMiddleware, getJourneySummary);
+router.get("/journey/:journeyId/summary", authMiddleware, aiLimiter, getJourneySummary);
 
 // Phase 4 — dashboard insight cards
-router.get("/insights", authMiddleware, getInsights);
+router.get("/insights", authMiddleware, aiLimiter, getInsights);
 
 module.exports = router;

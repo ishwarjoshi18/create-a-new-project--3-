@@ -9,7 +9,7 @@ export default function NotFoundPage() {
   const home = isAuthenticated() ? "/dashboard" : "/"
 
   return (
-    <main className="relative isolate flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background px-4 py-16">
+    <main id="main" tabIndex={-1} className="relative isolate flex min-h-screen flex-col items-center justify-center overflow-hidden bg-background px-4 py-16">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 -z-10 overflow-hidden"

@@ -9,7 +9,7 @@
 // browser key here must be a separate, HTTP-referrer-restricted key.
 
 import { memo, useEffect, useId, useRef, useState } from "react"
-import L from "leaflet"
+import type * as LeafletNS from "leaflet"
 import "leaflet/dist/leaflet.css"
 
 import { decodePolyline, type LatLng } from "@/lib/polyline"
@@ -167,6 +167,19 @@ function markerHtml(marker: MapMarker) {
   `
 }
 
+// Leaflet is ~150 kB and was pulled into the shared chunk that every journey
+// screen loads, blocking first paint on a library the page cannot use until it
+// has data anyway. Loading it on demand moves that cost off the critical path;
+// the promise is cached, so two maps on one screen fetch it once.
+let leafletModule: Promise<typeof LeafletNS> | null = null
+
+function loadLeaflet(): Promise<typeof LeafletNS> {
+  if (!leafletModule) {
+    leafletModule = import("leaflet").then((m) => m.default ?? m)
+  }
+  return leafletModule
+}
+
 function LeafletMapView({
   markers,
   polyline,
@@ -179,8 +192,8 @@ function LeafletMapView({
   hideDefaultZoom = false,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
-  const mapRef = useRef<L.Map | null>(null)
-  const layerRef = useRef<L.LayerGroup | null>(null)
+  const mapRef = useRef<LeafletNS.Map | null>(null)
+  const layerRef = useRef<LeafletNS.LayerGroup | null>(null)
   // The whole route is framed once per route; after that the view belongs to
   // the user (or to follow mode), so it is not re-fitted on every GPS tick.
   const fittedKeyRef = useRef<string>("")
@@ -191,9 +204,22 @@ function LeafletMapView({
   markersRef.current = markers
   const fitRef = useRef<(() => void) | null>(null)
 
-  // Create the map once.
+  // Create the map once, after the library has loaded.
+  const [leaflet, setLeaflet] = useState<typeof LeafletNS | null>(null)
+
   useEffect(() => {
-    if (!containerRef.current || mapRef.current) return
+    let cancelled = false
+    void loadLeaflet().then((module) => {
+      if (!cancelled) setLeaflet(module)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    const L = leaflet
+    if (!L || !containerRef.current || mapRef.current) return
 
     const map = L.map(containerRef.current, {
       zoomControl: !hideDefaultZoom,
@@ -203,7 +229,7 @@ function LeafletMapView({
 
     // Any deliberate gesture hands control back to the user.
     map.on("dragstart", () => onUserInteract?.())
-    map.on("zoomstart", (e: L.LeafletEvent) => {
+    map.on("zoomstart", (e: LeafletNS.LeafletEvent) => {
       // Ignore programmatic zooms triggered by our own controls.
       if ((e as unknown as { hard?: boolean }).hard !== true) onUserInteract?.()
     })
@@ -244,13 +270,14 @@ function LeafletMapView({
       if (controlsRef) controlsRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [leaflet])
 
   // Redraw markers and routes whenever the data changes.
   useEffect(() => {
+    const L = leaflet
     const map = mapRef.current
     const layer = layerRef.current
-    if (!map || !layer) return
+    if (!L || !map || !layer) return
 
     layer.clearLayers()
 
@@ -341,9 +368,18 @@ function LeafletMapView({
 
     // The container is often sized by a parent that settles after paint.
     setTimeout(() => map.invalidateSize(), 0)
-  }, [markers, polyline, alternatePolylines, emergency, follow])
+  }, [leaflet, markers, polyline, alternatePolylines, emergency, follow])
 
-  return <div ref={containerRef} className={className} />
+  return (
+    <div ref={containerRef} className={className} role="application" aria-label="Journey map">
+      {!leaflet && (
+        <div className="flex h-full w-full items-center justify-center bg-[#0b1026]">
+          <span className="size-6 animate-spin rounded-full border-2 border-primary/30 border-t-secondary" />
+          <span className="sr-only">Loading map</span>
+        </div>
+      )}
+    </div>
+  )
 }
 
 function escapeHtml(value: string) {

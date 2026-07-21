@@ -11,7 +11,7 @@ import { Footer } from '@/components/sheild/footer'
 
 export default function Page() {
   return (
-    <main className="relative min-h-screen overflow-x-hidden bg-background">
+    <main id="main" tabIndex={-1} className="relative min-h-screen overflow-x-hidden bg-background">
       <Navbar />
       <Hero />
       <WhySheild />
