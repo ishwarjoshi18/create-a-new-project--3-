@@ -10,6 +10,7 @@ import {
   Sparkles,
   Building2,
   Cross,
+  Zap,
   Fuel,
   TrainFront,
   Navigation2,
@@ -88,10 +89,23 @@ export function RouteCards({
 }) {
   if (!routes.length) return null
 
+  // Derived from the route's own reported duration. Traffic is not available
+  // from the backend, so no traffic claim is made.
+  let fastestIndex = 0
+  let fastest = Infinity
+  routes.forEach((r, i) => {
+    const value = r.durationValue ?? Infinity
+    if (value > 0 && value < fastest) {
+      fastest = value
+      fastestIndex = i
+    }
+  })
+
   return (
     <div className="space-y-2.5">
       {routes.map((route, i) => {
         const safest = i === recommendedIndex
+        const quickest = i === fastestIndex && routes.length > 1
         const active = i === selectedIndex
         const tone = riskTone(route.riskLevel)
 
@@ -122,6 +136,12 @@ export function RouteCards({
                 <span className="inline-flex items-center gap-1 rounded-full bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-2.5 py-0.5 text-[0.65rem] font-semibold text-white">
                   <Sparkles className="size-3" />
                   Safest
+                </span>
+              )}
+              {quickest && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[0.65rem] font-semibold text-sky-200 ring-1 ring-sky-400/40">
+                  <Zap className="size-3" />
+                  Fastest
                 </span>
               )}
               {active && !safest && (

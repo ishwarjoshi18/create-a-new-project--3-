@@ -5,7 +5,6 @@ import {
   MapPin,
   Flag,
   Route as RouteIcon,
-  Clock,
   Phone,
   ShieldCheck,
   CheckCircle2,
@@ -29,18 +28,40 @@ import {
   MapLegend,
   pointMarker,
   nearbyMarkers,
+  type MapControls,
   type MapMarker,
   type NearbyKind,
 } from "@/components/sheild/map-view"
 import {
   BottomSheet,
-  SheetSummary,
   RouteCards,
   NearbyServices,
   riskTone,
   type NearbyGroup,
 } from "@/components/sheild/journey-panels"
+import {
+  MapControlCluster,
+  NavStats,
+  TurnBanner,
+} from "@/components/sheild/navigation-ui"
+import { NotificationCenter } from "@/components/sheild/notification-center"
 import { api, ApiError, toErrorMessage } from "@/lib/api"
+import {
+  buildInstruction,
+  computeNavState,
+  estimateEta,
+  toKmh,
+} from "@/lib/navigation"
+import { useBattery, useGeoTelemetry, useNetwork } from "@/lib/telemetry"
+import {
+  isMuted,
+  isSpeechSupported,
+  resetSpeechMemory,
+  setMuted,
+  speak,
+} from "@/lib/speech"
+import { notify, resetOnce } from "@/lib/notifications"
+import { reverseGeocode } from "@/lib/geo"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import { TravelModeBadge } from "@/components/sheild/travel-mode"
 import { distanceBetween, formatDistance, formatDuration, getCurrentLocation } from "@/lib/geo"
@@ -250,6 +271,240 @@ export default function LiveTrackingPage() {
     [routes, activeIndex],
   )
 
+  // ==========================================
+  // Navigation
+  // ==========================================
+
+  const [following, setFollowing] = useState(true)
+  const [voiceOn, setVoiceOn] = useState(false)
+  const [currentRoad, setCurrentRoad] = useState<string | null>(null)
+  const mapControls = useRef<MapControls | null>(null)
+
+  // Live sensors. The geolocation watch reuses the permission tracking already
+  // holds, so this adds no second prompt.
+  const telemetry = useGeoTelemetry(!!journeyId)
+  const battery = useBattery()
+  const network = useNetwork()
+
+  useEffect(() => setVoiceOn(!isMuted()), [])
+
+  const activePolyline = activeRoute?.polyline || journey?.polyline || ""
+
+  // The live fix is fresher than the last position persisted server-side.
+  const livePosition = useMemo(() => {
+    if (telemetry.position) return telemetry.position
+    if (journey?.currentLocation?.latitude != null) {
+      return {
+        lat: journey.currentLocation.latitude,
+        lng: journey.currentLocation.longitude,
+      }
+    }
+    return null
+  }, [telemetry.position, journey])
+
+  const straightLineRemaining = useMemo(
+    () =>
+      journey
+        ? distanceBetween(
+            journey.currentLocation?.latitude
+              ? journey.currentLocation
+              : journey.startLocation,
+            journey.destination,
+          )
+        : null,
+    [journey],
+  )
+
+  const nav = useMemo(
+    () => computeNavState(activePolyline, livePosition, straightLineRemaining),
+    [activePolyline, livePosition, straightLineRemaining],
+  )
+
+  const instruction = useMemo(
+    () =>
+      buildInstruction({
+        turn: nav.upcoming,
+        distanceToTurn: nav.distanceToTurn,
+        remainingMeters: nav.remainingMeters,
+        road: currentRoad ?? undefined,
+      }),
+    [nav, currentRoad],
+  )
+
+  const speedKmh = toKmh(telemetry.speedMps)
+
+  const navEta = useMemo(
+    () =>
+      estimateEta({
+        remainingMeters: nav.remainingMeters,
+        speedMps: telemetry.speedMps,
+        routeDurationSeconds: activeRoute?.durationValue ?? journey?.durationSeconds,
+        routeDistanceMeters: activeRoute?.distanceValue ?? journey?.distanceMeters,
+      }),
+    [nav.remainingMeters, telemetry.speedMps, activeRoute, journey],
+  )
+
+  // Nearest safe place, measured from the live position rather than the route
+  // start, so the AI companion can state a distance that is actually true now.
+  const nearestSafePlace = useMemo(() => {
+    if (!livePosition || !journey) return null
+    const candidates = [
+      ...(journey.nearbyPolice ?? []).map((x) => ({ ...x, type: "Police station" })),
+      ...(journey.nearbyHospitals ?? []).map((x) => ({ ...x, type: "Hospital" })),
+    ].filter((x) => x.latitude != null && x.longitude != null)
+
+    let best: { name: string; type: string; meters: number } | null = null
+    for (const c of candidates) {
+      const meters = distanceBetween(
+        { latitude: livePosition.lat, longitude: livePosition.lng },
+        { latitude: c.latitude, longitude: c.longitude },
+      )
+      if (meters != null && (!best || meters < best.meters)) {
+        best = { name: c.name, type: c.type, meters }
+      }
+    }
+    return best
+  }, [livePosition, journey])
+
+  // Current road. Reverse geocoding is billed, so it refreshes only after the
+  // device has actually moved.
+  const lastRoadFixRef = useRef<{ lat: number; lng: number } | null>(null)
+  useEffect(() => {
+    if (!livePosition) return
+    const previous = lastRoadFixRef.current
+    const moved =
+      !previous ||
+      Math.abs(previous.lat - livePosition.lat) > 0.0009 ||
+      Math.abs(previous.lng - livePosition.lng) > 0.0009
+    if (!moved) return
+
+    lastRoadFixRef.current = livePosition
+    let cancelled = false
+    void reverseGeocode(livePosition.lat, livePosition.lng).then((address) => {
+      if (cancelled || !address) return
+      setCurrentRoad(address.split(",")[0]?.trim() || null)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [livePosition])
+
+  // ==========================================
+  // Voice guidance
+  // ==========================================
+
+  useEffect(() => {
+    if (!voiceOn || !journeyId) return
+    if (instruction.kind === "straight" && instruction.distanceMeters == null) return
+    speak(instruction.speech)
+  }, [voiceOn, journeyId, instruction])
+
+  useEffect(() => {
+    if (!voiceOn || !nav.offRoute) return
+    speak("You have left the planned route.", { force: true, interrupt: true })
+  }, [voiceOn, nav.offRoute])
+
+  // ==========================================
+  // Notifications
+  // ==========================================
+
+  useEffect(() => {
+    if (!journeyId) return
+    notify("journey-started", {
+      body: journey?.destination?.address
+        ? `Heading to ${journey.destination.address}`
+        : undefined,
+      once: true,
+    })
+  }, [journeyId, journey?.destination?.address])
+
+  useEffect(() => {
+    if (nav.offRoute) {
+      notify("off-route", {
+        body: "Head back to the route, or switch to an alternative below.",
+        once: true,
+      })
+    } else {
+      resetOnce("off-route")
+    }
+  }, [nav.offRoute])
+
+  useEffect(() => {
+    if (nav.remainingMeters > 0 && nav.remainingMeters <= 250) {
+      notify("destination-near", {
+        body: "Confirm your safe arrival when you get there.",
+        once: true,
+      })
+    }
+  }, [nav.remainingMeters])
+
+  useEffect(() => {
+    if (battery && battery.level <= 0.2 && !battery.charging) {
+      notify("low-battery", {
+        body: `${Math.round(battery.level * 100)}% left. Your guardians rely on this device staying on.`,
+        once: true,
+      })
+    } else if (battery && (battery.level > 0.25 || battery.charging)) {
+      resetOnce("low-battery")
+    }
+  }, [battery])
+
+  useEffect(() => {
+    if (!network.online) {
+      notify("no-internet", {
+        body: "Your location cannot reach your guardians right now.",
+        once: true,
+      })
+    } else {
+      resetOnce("no-internet")
+    }
+  }, [network.online])
+
+  useEffect(() => {
+    if (live?.riskLevel === "High") {
+      notify("unsafe-area", { body: live.headline || undefined, once: true })
+    } else if (live?.riskLevel) {
+      resetOnce("unsafe-area")
+    }
+  }, [live?.riskLevel, live?.headline])
+
+  useEffect(() => {
+    const description = live?.weather?.description ?? ""
+    if (/rain|storm|thunder|hail/i.test(description)) {
+      notify("heavy-rain", { body: description, once: true })
+    }
+  }, [live?.weather?.description])
+
+  useEffect(() => {
+    if (journey?.status === "Emergency") {
+      notify("sos-triggered", {
+        body: "Your guardians have your live location.",
+        once: true,
+      })
+    }
+  }, [journey?.status])
+
+  // Losing sync is the real-world equivalent of the journey pausing: guardians
+  // stop receiving updates until it recovers.
+  const wasSyncingRef = useRef(true)
+  useEffect(() => {
+    const healthy = !syncError
+    if (!healthy && wasSyncingRef.current) {
+      notify("journey-paused", { body: "Location updates have stopped." })
+    } else if (healthy && !wasSyncingRef.current) {
+      notify("journey-resumed", { body: "Location updates have resumed." })
+    }
+    wasSyncingRef.current = healthy
+  }, [syncError])
+
+  function toggleVoice() {
+    const next = !voiceOn
+    setVoiceOn(next)
+    setMuted(!next)
+    resetSpeechMemory()
+    if (next) speak("Voice guidance on.", { force: true })
+  }
+
   if (!ready) return <PageLoader />
 
   if (loading && !journey) {
@@ -336,6 +591,7 @@ export default function LiveTrackingPage() {
   return (
     <div className="relative isolate min-h-screen overflow-x-hidden bg-background">
       <Sidebar />
+      <NotificationCenter topOffset="top-20 lg:top-24" />
 
       <main className={`px-4 pb-4 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
         <div className="mx-auto max-w-7xl">
@@ -410,15 +666,47 @@ export default function LiveTrackingPage() {
           )}
 
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
-            {/* Map */}
+            {/* Map + navigation chrome */}
             <div className="overflow-hidden rounded-2xl glass">
-              <div className="h-[46vh] min-h-[300px] w-full lg:h-[calc(100vh-14rem)]">
+              <div className="relative h-[52vh] min-h-[340px] w-full lg:h-[calc(100vh-14rem)]">
                 <MapView
                   markers={markers}
                   polyline={polyline}
                   alternatePolylines={alternates}
                   emergency={emergency}
+                  follow={following}
+                  controlsRef={mapControls}
+                  onUserInteract={() => setFollowing(false)}
+                  hideDefaultZoom
                   className="h-full w-full"
+                />
+
+                {/* Turn banner */}
+                <div className="pointer-events-none absolute inset-x-3 top-3 z-[500]">
+                  <TurnBanner
+                    instruction={instruction}
+                    currentRoad={currentRoad}
+                    offRoute={nav.offRoute}
+                    emergency={emergency}
+                  />
+                </div>
+
+                <MapControlCluster
+                  onZoomIn={() => mapControls.current?.zoomIn()}
+                  onZoomOut={() => mapControls.current?.zoomOut()}
+                  onRecenter={() => {
+                    setFollowing(true)
+                    mapControls.current?.recenter()
+                  }}
+                  onFitRoute={() => {
+                    setFollowing(false)
+                    mapControls.current?.fitRoute()
+                  }}
+                  following={following}
+                  heading={telemetry.heading}
+                  voiceOn={voiceOn}
+                  onToggleVoice={toggleVoice}
+                  voiceSupported={isSpeechSupported()}
                 />
               </div>
               <div className="border-t border-border/60 px-4 py-2.5">
@@ -430,31 +718,12 @@ export default function LiveTrackingPage() {
             <BottomSheet
               emergency={emergency}
               summary={
-                <SheetSummary
-                  items={[
-                    {
-                      icon: <Clock className="size-3.5" />,
-                      label: "ETA",
-                      value:
-                        remainingSeconds > 0
-                          ? formatDuration(remainingSeconds)
-                          : journey.estimatedDuration || "—",
-                    },
-                    {
-                      icon: <RouteIcon className="size-3.5" />,
-                      label: "Left",
-                      value:
-                        remainingMeters != null
-                          ? formatDistance(remainingMeters)
-                          : "—",
-                    },
-                    {
-                      icon: <ShieldCheck className="size-3.5" />,
-                      label: "Safety",
-                      value: `${safetyScore}/100`,
-                      tone: tone.text,
-                    },
-                  ]}
+                <NavStats
+                  etaSeconds={navEta}
+                  remainingMeters={nav.remainingMeters}
+                  speedKmh={speedKmh}
+                  safetyScore={safetyScore}
+                  tone={tone.text}
                 />
               }
             >
@@ -520,20 +789,45 @@ export default function LiveTrackingPage() {
                   />
                 </div>
 
-                {/* AI live recommendation */}
-                {live && (live.headline || live.recommendations?.length > 0) && (
+                {/* AI journey companion */}
+                {live && (
                   <div className="rounded-xl border border-primary/30 bg-primary/10 p-3.5">
-                    <p className="flex items-center gap-1.5 text-[0.65rem] font-semibold uppercase tracking-wide text-secondary">
-                      <Sparkles className="size-3.5" />
-                      AI live recommendation
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-[0.65rem] font-semibold uppercase tracking-wide text-secondary">
+                        <Sparkles className="size-3.5" />
+                        AI journey companion
+                      </p>
+                      <span className="text-[0.65rem] text-muted-foreground">
+                        {Math.round(live.confidence)}% confidence
+                      </span>
+                    </div>
+
                     {live.headline && (
-                      <p className="mt-1.5 text-sm font-medium text-foreground">
+                      <p className="mt-2 text-sm font-medium text-foreground">
                         {live.headline}
                       </p>
                     )}
+
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[0.65rem] font-semibold ring-1 ${tone.bg} ${tone.text} ${tone.ring}`}
+                      >
+                        {live.riskLevel} risk
+                      </span>
+                      {nearestSafePlace && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-border bg-input/30 px-2 py-0.5 text-[0.65rem] text-muted-foreground">
+                          {nearestSafePlace.type} {formatDistance(nearestSafePlace.meters)} away
+                        </span>
+                      )}
+                      {guardians.length === 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[0.65rem] text-amber-200">
+                          No guardian is watching this journey
+                        </span>
+                      )}
+                    </div>
+
                     {live.recommendations?.length > 0 && (
-                      <ul className="mt-2 space-y-1.5">
+                      <ul className="mt-2.5 space-y-1.5">
                         {live.recommendations.slice(0, 3).map((rec) => (
                           <li
                             key={rec}
@@ -544,6 +838,24 @@ export default function LiveTrackingPage() {
                           </li>
                         ))}
                       </ul>
+                    )}
+
+                    {live.reasons?.length > 0 && (
+                      <details className="mt-2.5 group">
+                        <summary className="cursor-pointer list-none text-[0.65rem] font-medium text-secondary transition-colors hover:text-foreground">
+                          Why this rating?
+                        </summary>
+                        <ul className="mt-1.5 space-y-1">
+                          {live.reasons.map((reason) => (
+                            <li key={reason.label} className="text-xs text-muted-foreground">
+                              <span className="font-medium text-foreground">
+                                {reason.label}:
+                              </span>{" "}
+                              {reason.detail}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
                     )}
                   </div>
                 )}

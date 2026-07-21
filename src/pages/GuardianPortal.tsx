@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   ShieldCheck,
@@ -16,6 +16,14 @@ import {
   RefreshCw,
   HeartHandshake,
   CircleDot,
+  Gauge,
+  Wifi,
+  WifiOff,
+  AlertTriangle,
+  Navigation2,
+  Building2,
+  Cross,
+  Timer,
 } from "lucide-react"
 
 import { Particles } from "@/components/sheild/particles"
@@ -29,6 +37,9 @@ import {
   type MapMarker,
 } from "@/components/sheild/map-view"
 import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
+import { NotificationCenter } from "@/components/sheild/notification-center"
+import { computeNavState } from "@/lib/navigation"
+import { notify, resetOnce } from "@/lib/notifications"
 import { UNAUTHORIZED_EVENT, api } from "@/lib/api"
 import {
   clearAllSessions,
@@ -36,7 +47,7 @@ import {
   isGuardianAuthenticated,
 } from "@/lib/auth"
 import { useAsync } from "@/lib/hooks"
-import { distanceBetween, formatDistance } from "@/lib/geo"
+import { distanceBetween, formatDistance, formatDuration } from "@/lib/geo"
 
 // The guardian dashboard is polled so an SOS appears without a manual refresh.
 const REFRESH_MS = 20000
@@ -77,6 +88,12 @@ export default function GuardianPortalPage() {
     { enabled: ready && !!guardianId },
   )
 
+  // Drives the emergency timer and the "updated N ago" freshness label.
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+
   // Quiet poll: never flashes the skeleton over live journey data.
   useEffect(() => {
     if (!ready || !guardianId) return
@@ -101,6 +118,128 @@ export default function GuardianPortalPage() {
   const journey = data?.activeJourney ?? null
   const user = data?.user
   const emergency = journey?.status === "Emergency"
+
+  // ==========================================
+  // Derived live telemetry
+  // ==========================================
+  //
+  // The backend stores no speed or battery field and update-location accepts
+  // only coordinates, so speed is derived here from consecutive positions the
+  // guardian actually receives. Battery cannot reach the guardian at all and
+  // is reported as unavailable rather than guessed.
+
+  const trailRef = useRef<{ lat: number; lng: number; at: number }[]>([])
+  const [derivedSpeedKmh, setDerivedSpeedKmh] = useState<number | null>(null)
+
+  const positionKey = journey?.currentLocation
+    ? `${journey.currentLocation.latitude},${journey.currentLocation.longitude}|${journey.updatedAt ?? ""}`
+    : ""
+
+  useEffect(() => {
+    const loc = journey?.currentLocation
+    if (!loc?.latitude || !journey?.updatedAt) return
+
+    const at = new Date(journey.updatedAt).getTime()
+    if (Number.isNaN(at)) return
+
+    const trail = trailRef.current
+    const last = trail[trail.length - 1]
+    if (last && last.at === at) return
+
+    trail.push({ lat: loc.latitude, lng: loc.longitude, at })
+    if (trail.length > 5) trail.shift()
+
+    if (trail.length >= 2) {
+      const a = trail[trail.length - 2]
+      const b = trail[trail.length - 1]
+      const seconds = (b.at - a.at) / 1000
+      const metres = distanceBetween(
+        { latitude: a.lat, longitude: a.lng },
+        { latitude: b.lat, longitude: b.lng },
+      )
+      if (seconds > 1 && seconds < 600 && metres != null) {
+        setDerivedSpeedKmh(Math.round((metres / seconds) * 3.6))
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [positionKey])
+
+  // Freshness stands in for the traveller's connection: if updates stop
+  // arriving, their device is offline or has lost GPS.
+  const lastUpdateMs = journey?.updatedAt
+    ? new Date(journey.updatedAt).getTime()
+    : null
+  const updateAgeSeconds =
+    lastUpdateMs != null ? Math.max(0, Math.round((now - lastUpdateMs) / 1000)) : null
+  const connectionHealthy = updateAgeSeconds != null && updateAgeSeconds < 120
+
+  // Route deviation, computed from the same stored polyline the user follows.
+  const guardianNav = useMemo(() => {
+    if (!journey?.polyline || !journey.currentLocation?.latitude) return null
+    return computeNavState(journey.polyline, {
+      lat: journey.currentLocation.latitude,
+      lng: journey.currentLocation.longitude,
+    })
+  }, [journey])
+
+  const deviated = !!guardianNav?.offRoute
+
+  const guardianEta = useMemo(() => {
+    if (!guardianNav || !journey) return null
+    const total = journey.distanceMeters || guardianNav.remainingMeters
+    const duration = journey.durationSeconds
+    if (!duration || !total) return null
+    return Math.round(guardianNav.remainingMeters * (duration / total))
+  }, [guardianNav, journey])
+
+  // How long the emergency has been running.
+  const emergencyStartedAt = journey?.emergencyTime
+    ? new Date(journey.emergencyTime).getTime()
+    : null
+  const emergencySeconds =
+    emergencyStartedAt != null
+      ? Math.max(0, Math.round((now - emergencyStartedAt) / 1000))
+      : null
+
+  // ==========================================
+  // Guardian-side notifications
+  // ==========================================
+
+  useEffect(() => {
+    if (emergency) {
+      notify("sos-triggered", {
+        title: `${user?.fullName ?? "Your linked user"} triggered an SOS`,
+        body: "Call them now. Their live location is on the map.",
+        once: true,
+      })
+    } else {
+      resetOnce("sos-triggered")
+    }
+  }, [emergency, user?.fullName])
+
+  useEffect(() => {
+    if (deviated) {
+      notify("off-route", {
+        title: "They have left the planned route",
+        body: "Their position no longer matches the route they set out on.",
+        once: true,
+      })
+    } else {
+      resetOnce("off-route")
+    }
+  }, [deviated])
+
+  useEffect(() => {
+    if (updateAgeSeconds != null && !connectionHealthy) {
+      notify("no-internet", {
+        title: "Live updates have stopped",
+        body: "Their device may be offline or out of signal.",
+        once: true,
+      })
+    } else if (connectionHealthy) {
+      resetOnce("no-internet")
+    }
+  }, [connectionHealthy, updateAgeSeconds])
 
   const markers: MapMarker[] = useMemo(
     () =>
@@ -171,6 +310,7 @@ export default function GuardianPortalPage() {
         />
       </div>
       <Particles count={12} />
+      <NotificationCenter topOffset="top-4" />
 
       <main className="px-4 py-8 sm:px-6">
         <div className="mx-auto max-w-6xl">
@@ -228,15 +368,60 @@ export default function GuardianPortalPage() {
                   Their live location is on the map below. Call them now.
                 </p>
               </div>
-              {user?.phone && (
-                <a
-                  href={`tel:${user.phone}`}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-rose-500 px-4 py-2 text-xs font-semibold text-white transition-transform hover:scale-105"
-                >
-                  <Phone className="size-3.5" />
-                  Call now
-                </a>
-              )}
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {emergencySeconds != null && (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/50 bg-rose-500/15 px-3 py-1.5 font-mono text-xs font-semibold text-rose-100">
+                    <Timer className="size-3.5" />
+                    {formatClock(emergencySeconds)}
+                  </span>
+                )}
+                {user?.phone && (
+                  <a
+                    href={`tel:${user.phone}`}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-rose-500 px-4 py-2 text-xs font-semibold text-white transition-transform hover:scale-105"
+                  >
+                    <Phone className="size-3.5" />
+                    Call now
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Emergency response: nearest help with one-tap call and directions */}
+          {emergency && journey && (
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <HelpCard
+                icon={<Building2 className="size-4" />}
+                color="#60A5FA"
+                label="Nearest police"
+                place={journey.nearbyPolice?.[0]}
+                tel="100"
+              />
+              <HelpCard
+                icon={<Cross className="size-4" />}
+                color="#F87171"
+                label="Nearest hospital"
+                place={journey.nearbyHospitals?.[0]}
+                tel="108"
+              />
+            </div>
+          )}
+
+          {/* Route deviation */}
+          {!emergency && deviated && (
+            <div className="mt-4 flex items-start gap-3 rounded-2xl border border-amber-400/50 bg-amber-400/10 p-4">
+              <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-300" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-amber-100">
+                  {user?.fullName?.split(" ")[0] ?? "They"} has left the planned route
+                </p>
+                <p className="mt-0.5 text-xs text-amber-200/80">
+                  Currently {formatDistance(guardianNav?.match?.offRouteMeters ?? 0)}{" "}
+                  away from the route they set out on. This can simply mean a
+                  detour — consider checking in.
+                </p>
+              </div>
             </div>
           )}
 
@@ -293,13 +478,20 @@ export default function GuardianPortalPage() {
                 {journey ? (
                   <>
                     <div className="overflow-hidden rounded-2xl glass">
-                      <div className="h-[42vh] min-h-[280px] w-full">
+                      <div className="relative h-[42vh] min-h-[280px] w-full">
                         <MapView
                           markers={markers}
                           polyline={journey.polyline}
                           emergency={emergency}
+                          follow={emergency}
                           className="h-full w-full"
                         />
+                        {emergency && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0 animate-pulse bg-rose-500/10"
+                          />
+                        )}
                       </div>
                       <div className="border-t border-border/60 px-4 py-2.5">
                         <MapLegend
@@ -414,6 +606,51 @@ export default function GuardianPortalPage() {
                           valueClass={riskTone(journey.riskLevel).text}
                         />
                       </div>
+
+                      {/* Live telemetry the guardian can actually rely on */}
+                      <div className="mt-3 grid grid-cols-2 gap-2.5 border-t border-border/60 pt-4 sm:grid-cols-4">
+                        <Metric
+                          icon={<Gauge className="size-3.5" />}
+                          label="Speed"
+                          value={
+                            derivedSpeedKmh != null ? `${derivedSpeedKmh} km/h` : "—"
+                          }
+                        />
+                        <Metric
+                          icon={<Clock className="size-3.5" />}
+                          label="Live ETA"
+                          value={guardianEta != null ? formatDuration(guardianEta) : "—"}
+                        />
+                        <Metric
+                          icon={
+                            connectionHealthy ? (
+                              <Wifi className="size-3.5" />
+                            ) : (
+                              <WifiOff className="size-3.5" />
+                            )
+                          }
+                          label="Connection"
+                          value={connectionHealthy ? "Live" : "No updates"}
+                          valueClass={
+                            connectionHealthy ? "text-emerald-300" : "text-amber-300"
+                          }
+                        />
+                        <Metric
+                          icon={<Radar className="size-3.5" />}
+                          label="Last update"
+                          value={
+                            updateAgeSeconds != null
+                              ? formatAgo(updateAgeSeconds)
+                              : "—"
+                          }
+                        />
+                      </div>
+
+                      <p className="mt-2 text-[0.65rem] text-muted-foreground">
+                        Speed is derived from successive location updates. Battery
+                        level is not transmitted by the app, so it cannot be shown
+                        here.
+                      </p>
                     </div>
                   </>
                 ) : (
@@ -559,6 +796,75 @@ function initialsOf(name: string) {
     .slice(0, 2)
     .map((p) => p[0]?.toUpperCase())
     .join("")
+}
+
+function formatClock(totalSeconds: number) {
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+}
+
+function formatAgo(seconds: number) {
+  if (seconds < 45) return "just now"
+  const minutes = Math.round(seconds / 60)
+  if (minutes < 60) return `${minutes} min ago`
+  return `${Math.round(minutes / 60)}h ago`
+}
+
+function HelpCard({
+  icon,
+  color,
+  label,
+  place,
+  tel,
+}: {
+  icon: React.ReactNode
+  color: string
+  label: string
+  place?: { name: string; address?: string; latitude: number | null; longitude: number | null }
+  tel: string
+}) {
+  return (
+    <div className="flex items-start gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-3.5">
+      <span
+        className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl"
+        style={{ background: `${color}22`, color }}
+      >
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[0.65rem] uppercase tracking-wide text-rose-200/80">
+          {label}
+        </p>
+        <p className="truncate text-sm font-medium text-foreground">
+          {place?.name ?? "No nearby record"}
+        </p>
+        {place?.address && (
+          <p className="truncate text-xs text-muted-foreground">{place.address}</p>
+        )}
+      </div>
+      <div className="flex shrink-0 flex-col gap-1.5">
+        <a
+          href={`tel:${tel}`}
+          className="inline-flex items-center gap-1 rounded-lg border border-rose-400/50 px-2 py-1 text-[0.65rem] font-semibold text-rose-100 transition-colors hover:bg-rose-500/20"
+        >
+          <Phone className="size-3" />
+          {tel}
+        </a>
+        {place?.latitude != null && place?.longitude != null && (
+          <a
+            href={`https://www.google.com/maps/dir/?api=1&destination=${place.latitude},${place.longitude}`}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={`Directions to ${place.name}`}
+            className="inline-flex items-center justify-center rounded-lg border border-rose-400/50 p-1.5 text-rose-100 transition-colors hover:bg-rose-500/20"
+          >
+            <Navigation2 className="size-3" />
+          </a>
+        )}
+      </div>
+    </div>
+  )
 }
 
 function formatTime(iso?: string) {

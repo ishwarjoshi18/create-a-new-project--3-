@@ -85,6 +85,15 @@ export function pointMarker(
   }
 }
 
+// Imperative handle so navigation chrome (zoom, recenter) can drive the map
+// without the parent re-rendering it.
+export type MapControls = {
+  zoomIn: () => void
+  zoomOut: () => void
+  recenter: () => void
+  fitRoute: () => void
+}
+
 type MapViewProps = {
   markers: MapMarker[]
   // Encoded polyline of the active route.
@@ -93,37 +102,27 @@ type MapViewProps = {
   alternatePolylines?: string[]
   emergency?: boolean
   className?: string
+  // Navigation mode: keep the map centred on the live position instead of
+  // fitting the whole route on every update.
+  follow?: boolean
+  // Populated with the imperative handle once the map exists.
+  controlsRef?: { current: MapControls | null }
+  // Fired when the user pans or zooms, so follow mode can yield to them.
+  onUserInteract?: () => void
+  // Hides Leaflet's own control so custom chrome can replace it.
+  hideDefaultZoom?: boolean
 }
 
 // Memoised: redrawing markers and polylines is the most expensive thing on
 // the journey screens, and the parents re-render on every poll tick. Callers
 // pass memoised `markers` / `alternatePolylines` arrays so the shallow compare
 // actually holds.
-export const MapView = memo(function MapView({
-  markers,
-  polyline,
-  alternatePolylines = [],
-  emergency = false,
-  className = "h-full w-full",
-}: MapViewProps) {
+export const MapView = memo(function MapView(props: MapViewProps) {
   const engine = GOOGLE_KEY ? "google" : "leaflet"
-
   return engine === "google" ? (
-    <GoogleMapView
-      markers={markers}
-      polyline={polyline}
-      alternatePolylines={alternatePolylines}
-      emergency={emergency}
-      className={className}
-    />
+    <GoogleMapView {...props} />
   ) : (
-    <LeafletMapView
-      markers={markers}
-      polyline={polyline}
-      alternatePolylines={alternatePolylines}
-      emergency={emergency}
-      className={className}
-    />
+    <LeafletMapView {...props} />
   )
 })
 
@@ -174,20 +173,40 @@ function LeafletMapView({
   alternatePolylines = [],
   emergency = false,
   className,
+  follow = false,
+  controlsRef,
+  onUserInteract,
+  hideDefaultZoom = false,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const layerRef = useRef<L.LayerGroup | null>(null)
+  // The whole route is framed once per route; after that the view belongs to
+  // the user (or to follow mode), so it is not re-fitted on every GPS tick.
+  const fittedKeyRef = useRef<string>("")
+  const followRef = useRef(follow)
+  followRef.current = follow
+  // Latest values the imperative handle needs, without re-creating the map.
+  const markersRef = useRef<MapMarker[]>(markers)
+  markersRef.current = markers
+  const fitRef = useRef<(() => void) | null>(null)
 
   // Create the map once.
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return
 
     const map = L.map(containerRef.current, {
-      zoomControl: true,
+      zoomControl: !hideDefaultZoom,
       attributionControl: true,
       scrollWheelZoom: false,
     }).setView([20.5937, 78.9629], 5)
+
+    // Any deliberate gesture hands control back to the user.
+    map.on("dragstart", () => onUserInteract?.())
+    map.on("zoomstart", (e: L.LeafletEvent) => {
+      // Ignore programmatic zooms triggered by our own controls.
+      if ((e as unknown as { hard?: boolean }).hard !== true) onUserInteract?.()
+    })
 
     // Carto dark tiles keep the map consistent with the SHEild palette and
     // need no API key.
@@ -203,11 +222,28 @@ function LeafletMapView({
     mapRef.current = map
     layerRef.current = L.layerGroup().addTo(map)
 
+    if (controlsRef) {
+      controlsRef.current = {
+        zoomIn: () => map.zoomIn(),
+        zoomOut: () => map.zoomOut(),
+        recenter: () => {
+          const current = markersRef.current.find((m) => m.kind === "current")
+          if (current) map.setView([current.lat, current.lng], Math.max(map.getZoom(), 16))
+        },
+        fitRoute: () => {
+          fittedKeyRef.current = ""
+          fitRef.current?.()
+        },
+      }
+    }
+
     return () => {
       map.remove()
       mapRef.current = null
       layerRef.current = null
+      if (controlsRef) controlsRef.current = null
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // Redraw markers and routes whenever the data changes.
@@ -271,23 +307,41 @@ function LeafletMapView({
         )
     }
 
-    // Fit to everything that matters.
+    // Framing. Re-fitting on every GPS tick would fight both the user and
+    // follow mode, so the whole route is framed only when the route itself
+    // changes; afterwards the view is either followed or left alone.
     const focus: [number, number][] = [
       ...path.map((p) => [p.lat, p.lng] as [number, number]),
       ...markers
-        .filter((m) => m.kind === "start" || m.kind === "destination" || m.kind === "current")
+        .filter((m) => m.kind === "start" || m.kind === "destination")
         .map((m) => [m.lat, m.lng] as [number, number]),
     ]
 
-    if (focus.length === 1) {
-      map.setView(focus[0], 15)
-    } else if (focus.length > 1) {
-      map.fitBounds(L.latLngBounds(focus), { padding: [48, 48], maxZoom: 16 })
+    const fit = () => {
+      if (focus.length === 1) {
+        map.setView(focus[0], 15)
+      } else if (focus.length > 1) {
+        map.fitBounds(L.latLngBounds(focus), { padding: [48, 48], maxZoom: 16 })
+      }
+    }
+    fitRef.current = fit
+
+    // Identity of the thing being framed: route shape plus its endpoints.
+    const fitKey = `${polyline ?? ""}|${focus.length}|${focus[0]?.join(",") ?? ""}`
+    const current = markers.find((m) => m.kind === "current")
+
+    if (followRef.current && current) {
+      const zoom = Math.max(map.getZoom() ?? 0, 16)
+      map.setView([current.lat, current.lng], zoom, { animate: true })
+      fittedKeyRef.current = fitKey
+    } else if (fittedKeyRef.current !== fitKey) {
+      fit()
+      fittedKeyRef.current = fitKey
     }
 
     // The container is often sized by a parent that settles after paint.
     setTimeout(() => map.invalidateSize(), 0)
-  }, [markers, polyline, alternatePolylines, emergency])
+  }, [markers, polyline, alternatePolylines, emergency, follow])
 
   return <div ref={containerRef} className={className} />
 }
@@ -364,10 +418,19 @@ function GoogleMapView({
   alternatePolylines = [],
   emergency = false,
   className,
+  follow = false,
+  controlsRef,
+  onUserInteract,
+  hideDefaultZoom = false,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<any>(null)
   const overlaysRef = useRef<any[]>([])
+  const fittedKeyRef = useRef<string>("")
+  const followRef = useRef(follow)
+  followRef.current = follow
+  const markersRef = useRef<MapMarker[]>(markers)
+  markersRef.current = markers
   const [failed, setFailed] = useState(false)
   const instanceId = useId()
 
@@ -379,14 +442,34 @@ function GoogleMapView({
       .then(() => {
         if (cancelled || !containerRef.current || mapRef.current) return
         const g = (window as any).google
-        mapRef.current = new g.maps.Map(containerRef.current, {
+        const map = new g.maps.Map(containerRef.current, {
           center: { lat: 20.5937, lng: 78.9629 },
           zoom: 5,
           disableDefaultUI: true,
-          zoomControl: true,
+          zoomControl: !hideDefaultZoom,
           styles: GOOGLE_DARK_STYLE,
           backgroundColor: "#0b1026",
         })
+        mapRef.current = map
+
+        map.addListener("dragstart", () => onUserInteract?.())
+
+        if (controlsRef) {
+          controlsRef.current = {
+            zoomIn: () => map.setZoom((map.getZoom() ?? 15) + 1),
+            zoomOut: () => map.setZoom((map.getZoom() ?? 15) - 1),
+            recenter: () => {
+              const cur = markersRef.current.find((m) => m.kind === "current")
+              if (cur) {
+                map.setCenter({ lat: cur.lat, lng: cur.lng })
+                map.setZoom(Math.max(map.getZoom() ?? 0, 16))
+              }
+            },
+            fitRoute: () => {
+              fittedKeyRef.current = ""
+            },
+          }
+        }
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
@@ -477,22 +560,31 @@ function GoogleMapView({
     const focus = [
       ...path,
       ...markers
-        .filter(
-          (m) =>
-            m.kind === "start" || m.kind === "destination" || m.kind === "current",
-        )
+        .filter((m) => m.kind === "start" || m.kind === "destination")
         .map((m) => ({ lat: m.lat, lng: m.lng })),
     ]
 
-    if (focus.length === 1) {
-      map.setCenter(focus[0])
-      map.setZoom(15)
-    } else if (focus.length > 1) {
-      const bounds = new g.maps.LatLngBounds()
-      for (const p of focus) bounds.extend(p)
-      map.fitBounds(bounds, 48)
+    // Same framing rule as the Leaflet engine: fit once per route, then follow
+    // or leave the view to the user.
+    const fitKey = `${polyline ?? ""}|${focus.length}`
+    const current = markers.find((m) => m.kind === "current")
+
+    if (followRef.current && current) {
+      map.setCenter({ lat: current.lat, lng: current.lng })
+      map.setZoom(Math.max(map.getZoom() ?? 0, 16))
+      fittedKeyRef.current = fitKey
+    } else if (fittedKeyRef.current !== fitKey) {
+      if (focus.length === 1) {
+        map.setCenter(focus[0])
+        map.setZoom(15)
+      } else if (focus.length > 1) {
+        const bounds = new g.maps.LatLngBounds()
+        for (const p of focus) bounds.extend(p)
+        map.fitBounds(bounds, 48)
+      }
+      fittedKeyRef.current = fitKey
     }
-  }, [markers, polyline, alternatePolylines, emergency])
+  }, [markers, polyline, alternatePolylines, emergency, follow])
 
   // A key that is present but rejected still has to render a usable map.
   if (failed) {
