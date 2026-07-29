@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.zip
+.env
+
+# Locally stored incident media (STORAGE_DRIVER=local).
+# User-uploaded content must never be committed.
+Server/uploads/

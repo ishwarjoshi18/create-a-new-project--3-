@@ -1,0 +1,399 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-heading: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'Geist', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+
+  --animate-float: float 8s ease-in-out infinite;
+  --animate-float-slow: float 12s ease-in-out infinite;
+  --animate-pulse-ring: pulse-ring 3s ease-out infinite;
+  --animate-orbit: orbit 22s linear infinite;
+  --animate-aurora: aurora 18s ease-in-out infinite;
+  --animate-marquee: marquee 40s linear infinite;
+  --animate-dash: dash 4s linear infinite;
+}
+
+:root {
+  color-scheme: dark;
+  --background: #0b1026;
+  --foreground: #ffffff;
+  --card: #121838;
+  --card-foreground: #ffffff;
+  --popover: #121838;
+  --popover-foreground: #ffffff;
+  --primary: #a855f7;
+  --primary-foreground: #ffffff;
+  --secondary: #c084fc;
+  --secondary-foreground: #0b1026;
+  --muted: #1a2147;
+  --muted-foreground: #cbd5e1;
+  --accent: #ec4899;
+  --accent-foreground: #ffffff;
+  --destructive: #ef4444;
+  --border: rgba(192, 132, 252, 0.16);
+  --input: rgba(192, 132, 252, 0.18);
+  --ring: #a855f7;
+  --radius: 1rem;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+    scroll-behavior: smooth;
+  }
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-18px);
+  }
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+@keyframes orbit {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes aurora {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+    opacity: 0.55;
+  }
+  33% {
+    transform: translate(6%, -4%) scale(1.15);
+    opacity: 0.75;
+  }
+  66% {
+    transform: translate(-5%, 5%) scale(0.95);
+    opacity: 0.6;
+  }
+}
+
+@keyframes marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes dash {
+  to {
+    stroke-dashoffset: -120;
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20%,
+  60% {
+    transform: translateX(-6px);
+  }
+  40%,
+  80% {
+    transform: translateX(6px);
+  }
+}
+
+@keyframes check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes pop-in {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.animate-shake {
+  animation: shake 0.45s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+}
+
+.animate-pop-in {
+  animation: pop-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Route draw-on.
+   Leaflet renders polylines as SVG paths, so the selected route can be drawn
+   with the same dash-offset trick as the check mark. GPU-friendly (stroke
+   properties only, no layout), which is what keeps the map at 60 FPS while
+   several routes are on screen. Google Maps renders to canvas and ignores
+   this, so it degrades to an instant redraw there. */
+@keyframes route-draw {
+  from {
+    stroke-dashoffset: var(--route-length, 2000);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.route-draw {
+  stroke-dasharray: var(--route-length, 2000);
+  animation: route-draw 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-draw {
+    stroke-dasharray: none;
+    animation: none;
+  }
+}
+
+.check-path {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: check-draw 0.5s 0.2s cubic-bezier(0.65, 0, 0.45, 1) forwards;
+}
+
+@utility glass {
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(192, 132, 252, 0.14);
+}
+
+/* ==========================================
+   Loading skeletons
+   ========================================== */
+
+/* A travelling highlight rather than a whole-block opacity pulse.
+   `animate-pulse` fades the entire element in and out, which on a glass
+   surface fades the border with it and makes the layout look like it is
+   breathing. This moves a single gradient band across a static box, so the
+   placeholder keeps the exact footprint of the content it stands in for —
+   which is what stops the page shifting when the data lands.
+
+   Composited from `background-position` only: no layout, no paint of anything
+   underneath, so a screen full of skeletons stays at 60 FPS. */
+@keyframes shimmer-sweep {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.shimmer {
+  background-image: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(192, 132, 252, 0.13) 40%,
+    rgba(192, 132, 252, 0.13) 60%,
+    transparent 80%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: shimmer-sweep 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+    background-image: none;
+    background-color: rgba(192, 132, 252, 0.08);
+  }
+}
+
+/* ==========================================
+   Accessibility
+   ========================================== */
+
+/* Keyboard focus. The app leaned on the browser default, which is a thin dark
+   ring that is close to invisible against this palette — so a keyboard user
+   could not tell where they were. :focus-visible only, so a mouse click does
+   not leave a ring behind. */
+:focus-visible {
+  outline: 2px solid #d8b4fe;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Skip link. First tab stop on every page: without it, reaching the main
+   content past the sidebar takes a dozen tabs on every navigation. */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 200;
+  padding: 0.6rem 1rem;
+  border-radius: 0.75rem;
+  background: #0d1230;
+  color: #f8fafc;
+  font-size: 0.875rem;
+  font-weight: 600;
+  border: 1px solid #c084fc;
+  transform: translateY(-150%);
+  transition: transform 0.18s ease-out;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+/* Touch targets. Pointer-coarse only, so the dense desktop layout is not
+   inflated for mouse users. WCAG 2.5.8 asks for 24px minimum; 44px is the
+   platform guidance and is what a thumb actually needs on a moving bus. */
+@media (pointer: coarse) {
+  button,
+  a[href],
+  [role="button"],
+  input[type="checkbox"],
+  input[type="radio"] {
+    min-height: 44px;
+  }
+
+  /* Icon-only controls need width as well as height. */
+  button:not(:has(span:not([aria-hidden]))):not(:has(p)) {
+    min-width: 44px;
+  }
+}
+
+/* High contrast. The design leans on low-opacity surfaces and muted text,
+   which is exactly what forced-colours and prefers-contrast users lose. Both
+   are honoured by raising borders and text to solid values rather than by
+   shipping a second theme. */
+@media (prefers-contrast: more) {
+  :root {
+    --muted-foreground: oklch(0.86 0.02 280);
+    --border: oklch(0.72 0.05 300);
+  }
+
+  .glass {
+    background: rgba(13, 18, 48, 0.94);
+    border-color: rgba(216, 180, 254, 0.55);
+  }
+
+  /* Decorative depth only — it reduces contrast without carrying meaning. */
+  .animate-aurora,
+  .animate-float,
+  .animate-float-slow {
+    opacity: 0.25;
+  }
+}
+
+@media (forced-colors: active) {
+  .glass {
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  /* Gradient buttons render as flat blocks in forced colours, which erases the
+     label. Borders restore the boundary. */
+  button,
+  a[href] {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+}
+
+.reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition:
+    opacity 0.8s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.8s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+
+  /* Previously only .reveal was reset, so the aurora drifts, floating
+     particles, orbit rings, marquee and the OTP error shake all kept running
+     for users who asked for less motion. Spinners keep a slow rotation so
+     "busy" is still legible; everything else stops. */
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .animate-spin {
+    animation: spin 1.5s linear infinite !important;
+  }
+}

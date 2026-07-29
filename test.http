@@ -1,0 +1,167 @@
+### ==========================================
+### Test Backend
+### ==========================================
+
+GET http://localhost:5000
+
+### ==========================================
+### Signup API
+### ==========================================
+
+POST http://localhost:5000/api/auth/signup
+Content-Type: application/json
+
+{
+  "fullName": "Ishwar Joshi",
+  "email": "ishwar@gmail.com",
+  "phone": "9876543210",
+  "password": "12345678"
+}
+
+### ==========================================
+### Login API
+### ==========================================
+
+POST http://localhost:5000/api/auth/login
+Content-Type: application/json
+
+{
+  "email": "ishwar@gmail.com",
+  "password": "12345678"
+}
+
+### ==========================================
+### Profile API
+### ==========================================
+
+GET http://localhost:5000/api/user/profile
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6IjZhNWEyY2IyYzJlMWYyYmNlMzZjZWVlZCIsInNoZWlsZElkIjoiU0hELTU2NTYyMiIsImlhdCI6MTc4NDM2Nzg3MiwiZXhwIjoxNzg0OTcyNjcyfQ.uzM2HC_l4K2EICHMUdBbZqVPvQA-Whu8WZuU4blu11w
+
+### ==========================================
+### Guardian Signup API
+### ==========================================
+
+POST http://localhost:5000/api/guardian/signup
+Content-Type: application/json
+
+{
+  "sheildId": "SHD-565622",
+  "guardianName": "Pratham Joshi",
+  "phone": "9999999999",
+  "email": "pratham@gmail.com",
+  "password": "12345678",
+  "relation": "Brother"
+}
+
+### ==========================================
+### Guardian Login API
+### ==========================================
+
+POST http://localhost:5000/api/guardian/login
+Content-Type: application/json
+
+{
+  "phone": "9999999999",
+  "password": "12345678"
+}
+
+### ==========================================
+### Start Journey API
+### ==========================================
+
+POST http://localhost:5000/api/journey/start
+Content-Type: application/json
+
+{
+  "sheildId": "SHD-565622",
+
+  "startLocation": {
+    "latitude": 18.5286,
+    "longitude": 73.8742,
+    "address": "Pune Railway Station"
+  },
+
+  "destination": {
+    "latitude": 18.5204,
+    "longitude": 73.8567,
+    "address": "MIT-WPU Pune"
+  }
+}
+
+### ==========================================
+### Current Journey API
+### ==========================================
+
+GET http://localhost:5000/api/journey/current/SHD-565622
+
+
+
+### ==========================================
+### Update Live Location
+### ==========================================
+
+PUT http://localhost:5000/api/journey/update-location
+Content-Type: application/json
+
+{
+  "journeyId": "6a5b4d07bc54482a83622c35",
+
+  "currentLocation": {
+    "latitude": 18.5314,
+    "longitude": 73.8446,
+    "address": "Shivajinagar Pune"
+  }
+}
+
+### ==========================================
+### Journey History
+### ==========================================
+
+GET http://localhost:5000/api/journey/history/SHD-565622
+
+### ==========================================
+### Guardian Dashboard
+### ==========================================
+
+GET http://localhost:5000/api/guardian/dashboard/GRD-743253
+
+
+### ==========================================
+### Trigger SOS
+### ==========================================
+
+PUT http://localhost:5000/api/journey/sos
+Content-Type: application/json
+
+{
+  "journeyId": "6a5b4d07bc54482a83622c35"
+}
+
+
+
+### ==========================================
+### Safe Arrival
+### ==========================================
+
+PUT http://localhost:5000/api/journey/safe-arrival
+Content-Type: application/json
+
+{
+ "journeyId": "6a5b6adbd70206bfe788b2e7"
+}
+
+### ==========================================
+### End Journey
+### ==========================================
+
+PUT http://localhost:5000/api/journey/end
+Content-Type: application/json
+
+{
+  "journeyId": "6a5b4d07bc54482a83622c35"
+}
+
+
+
+
+
