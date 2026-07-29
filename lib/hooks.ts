@@ -99,7 +99,14 @@ export function useRequireAuth() {
 
 export function useAsync<T>(
   loader: () => Promise<T>,
-  { enabled = true }: { enabled?: boolean } = {},
+  {
+    enabled = true,
+    // Values the loader reads that should re-run it when they change — a
+    // filter, a time window, a selected id. Additive: every existing call site
+    // omits it and keeps the previous "run once, then reload() by hand"
+    // behaviour exactly.
+    deps = [],
+  }: { enabled?: boolean; deps?: unknown[] } = {},
 ) {
   const [data, setData] = useState<T | null>(null)
   const [loading, setLoading] = useState(enabled)
@@ -132,13 +139,18 @@ export function useAsync<T>(
     }
   }, [])
 
+  // Serialised rather than spread into the dependency array: React requires a
+  // stable array size across renders, and a key is the only way to accept a
+  // caller-supplied list without breaking that rule.
+  const depKey = JSON.stringify(deps)
+
   useEffect(() => {
     if (!enabled) {
       setLoading(false)
       return
     }
     void run()
-  }, [enabled, run])
+  }, [enabled, run, depKey])
 
   return { data, loading, error, reload: run, setData }
 }

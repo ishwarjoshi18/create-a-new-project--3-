@@ -7,6 +7,7 @@ import { useNavigate } from "react-router-dom"
 import { ShieldCheck, HeartHandshake } from "lucide-react"
 
 import { cn } from "@/lib/utils"
+import { useTranslation } from "@/src/i18n/useTranslation"
 
 export type AuthRole = "user" | "guardian"
 
@@ -19,6 +20,7 @@ export function RoleToggle({
   mode: "login" | "signup"
 }) {
   const navigate = useNavigate()
+  const { t } = useTranslation()
 
   const options: {
     value: AuthRole
@@ -29,15 +31,15 @@ export function RoleToggle({
   }[] = [
     {
       value: "user",
-      label: "Continue as User",
-      hint: "I want to be protected",
+      label: t("roleToggle.user"),
+      hint: t("roleToggle.userHint"),
       icon: <ShieldCheck className="size-4" />,
       href: mode === "login" ? "/login" : "/signup",
     },
     {
       value: "guardian",
-      label: "Continue as Guardian",
-      hint: "I look after someone",
+      label: t("roleToggle.guardian"),
+      hint: t("roleToggle.guardianHint"),
       icon: <HeartHandshake className="size-4" />,
       href: mode === "login" ? "/guardian/login" : "/guardian/signup",
     },
@@ -46,7 +48,7 @@ export function RoleToggle({
   return (
     <div
       role="tablist"
-      aria-label="Account type"
+      aria-label={t("roleToggle.accountType")}
       className="grid grid-cols-2 gap-1.5 rounded-2xl glass p-1.5"
     >
       {options.map((option) => {
@@ -67,7 +69,7 @@ export function RoleToggle({
           >
             <span className="flex items-center gap-1.5 text-[0.8rem] font-semibold">
               {option.icon}
-              {option.label.replace("Continue as ", "")}
+              {option.label}
             </span>
             <span
               className={cn(

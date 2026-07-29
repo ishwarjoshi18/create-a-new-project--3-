@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   History as HistoryIcon,
@@ -16,6 +16,11 @@ import {
   Sparkles,
   Play,
   Calendar,
+  ClipboardList,
+  Printer,
+  Users,
+  Gauge,
+  OctagonPause,
 } from "lucide-react"
 
 import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
@@ -27,12 +32,22 @@ import { Counter } from "@/components/sheild/counter"
 import { MapView, pointMarker, type MapMarker } from "@/components/sheild/map-view"
 import { JourneyReplay } from "@/components/sheild/journey-replay"
 import { RiskBadge } from "@/components/sheild/journey-panels"
+import { Spinner } from "@/components/sheild/states"
 import { api } from "@/lib/api"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import { formatDistance, formatDuration } from "@/lib/geo"
 import { useFocusTrap, useScrollLock } from "@/lib/focus"
 import { cn } from "@/lib/utils"
-import type { AiJourneySummary, Journey } from "@/lib/types"
+import type { AiJourneySummary, Journey, JourneySummary } from "@/lib/types"
+
+// The printable report is only fetched when someone actually exports one, so
+// none of it — nor the SVG chart module it pulls in — reaches this page's
+// bundle for the normal case of browsing history.
+const JourneyReport = lazy(() =>
+  import("@/components/sheild/journey-report").then((m) => ({
+    default: m.JourneyReport,
+  })),
+)
 
 const STATUS_TONE: Record<string, string> = {
   Completed: "bg-emerald-500/10 text-emerald-300 ring-emerald-500/40",
@@ -423,11 +438,25 @@ function JourneyDetail({
   onClose: () => void
 }) {
   const [replaying, setReplaying] = useState(false)
+  const [exporting, setExporting] = useState(false)
+  const navigate = useNavigate()
 
   const { data: summary, loading: summaryLoading } = useAsync<AiJourneySummary | null>(
     () =>
       api
         .getJourneySummary(journey._id)
+        .then((r) => r.summary)
+        .catch(() => null),
+  )
+
+  // The measured record: stops, deviations, speeds and whether a guardian
+  // actually responded. None of this is on the Journey document — it is
+  // derived server-side from the stored track and timeline — so it needs the
+  // full-summary endpoint rather than being recomputed here from thin air.
+  const { data: full, loading: fullLoading } = useAsync<JourneySummary | null>(
+    () =>
+      api
+        .getJourneyFullSummary(journey._id)
         .then((r) => r.summary)
         .catch(() => null),
   )
@@ -524,6 +553,39 @@ function JourneyDetail({
           )}
 
           <div className="space-y-4 p-5">
+            {/* Full post-journey debrief, and the printable record. Export is
+                offered here as well as on the summary page: someone filing a
+                report is browsing history, not opening each journey first. */}
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => navigate(`/journey/${journey._id}/summary`)}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-secondary/40 bg-secondary/10 px-4 py-2.5 text-sm font-medium text-secondary transition-colors hover:bg-secondary/20"
+              >
+                <ClipboardList className="size-4" />
+                Full summary
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setExporting(true)}
+                disabled={!full}
+                title={
+                  full
+                    ? "Open a printable report for this journey"
+                    : "Loading this journey's record…"
+                }
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-border bg-input/30 px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:bg-input/50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {fullLoading && !full ? (
+                  <Spinner className="size-4" />
+                ) : (
+                  <Printer className="size-4" />
+                )}
+                Export report
+              </button>
+            </div>
+
             {/* Route */}
             <div className="space-y-2.5">
               <Point
@@ -575,10 +637,102 @@ function JourneyDetail({
               />
               <Detail
                 label="Safety score"
-                value={journey.safetyScore ? `${journey.safetyScore}/100` : "—"}
+                value={
+                  full
+                    ? `${full.safety.score}/100`
+                    : journey.safetyScore
+                      ? `${journey.safetyScore}/100`
+                      : "—"
+                }
               />
               <Detail label="Status" value={journey.status} />
             </div>
+
+            {/* Measured record. Every figure here is either recorded or
+                explicitly "Not recorded" — none of it is estimated to fill a
+                cell, because a fabricated stop count on a safety record is
+                worse than an empty one. */}
+            {fullLoading && !full ? (
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                {[0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    className="h-[4.5rem] animate-pulse rounded-xl border border-border bg-input/25"
+                  />
+                ))}
+              </div>
+            ) : full ? (
+              <>
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  <Detail
+                    label="Stops"
+                    value={
+                      full.stats.stops != null ? String(full.stats.stops) : "Not recorded"
+                    }
+                    icon={<OctagonPause className="size-3.5" />}
+                  />
+                  <Detail
+                    label="Avg speed"
+                    value={
+                      full.stats.averageSpeedKmh != null
+                        ? `${full.stats.averageSpeedKmh} km/h`
+                        : "Not recorded"
+                    }
+                    icon={<Gauge className="size-3.5" />}
+                  />
+                  <Detail
+                    label="Max speed"
+                    value={
+                      full.stats.maxSpeedKmh != null
+                        ? `${full.stats.maxSpeedKmh} km/h`
+                        : "Not recorded"
+                    }
+                    icon={<Gauge className="size-3.5" />}
+                  />
+                  <Detail
+                    label="Deviations"
+                    value={String(full.stats.deviations)}
+                    icon={<RouteIcon className="size-3.5" />}
+                  />
+                </div>
+
+                {/* Guardian response. Only meaningful when an SOS was raised,
+                    and it says so rather than showing a hollow "No". */}
+                <div className="rounded-xl border border-border bg-input/25 p-3.5">
+                  <p className="flex items-center gap-1.5 text-[0.65rem] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <Users className="size-3.5 text-secondary" />
+                    Guardian response
+                  </p>
+
+                  {!full.guardianResponse.applicable ? (
+                    <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                      No SOS was raised on this journey, so there was nothing for a
+                      guardian to acknowledge. {full.stats.guardianCount} guardian
+                      {full.stats.guardianCount === 1 ? " was" : "s were"} watching,
+                      with {full.stats.guardianCheckIns} check-in
+                      {full.stats.guardianCheckIns === 1 ? "" : "s"}.
+                    </p>
+                  ) : full.guardianResponse.acknowledged ? (
+                    <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-foreground">
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 font-semibold text-emerald-300 ring-1 ring-emerald-500/40">
+                        <CheckCircle2 className="size-3" />
+                        {full.guardianResponse.guardianName ?? "A guardian"} responded
+                      </span>
+                      {full.guardianResponse.seconds != null && (
+                        <span className="text-muted-foreground">
+                          after {formatDuration(full.guardianResponse.seconds)}
+                        </span>
+                      )}
+                    </p>
+                  ) : (
+                    <p className="mt-1.5 flex items-center gap-1.5 text-xs text-rose-200">
+                      <Siren className="size-3.5 shrink-0 text-rose-300" />
+                      An SOS was raised and no guardian acknowledged it.
+                    </p>
+                  )}
+                </div>
+              </>
+            ) : null}
 
             {/* AI summary */}
             <div className="rounded-2xl border border-primary/25 bg-[linear-gradient(135deg,rgba(168,85,247,0.10),rgba(236,72,153,0.05))] p-4">
@@ -647,6 +801,18 @@ function JourneyDetail({
           </div>
         </div>
       </div>
+
+      {exporting && full && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 backdrop-blur-sm">
+              <Spinner className="size-6" />
+            </div>
+          }
+        >
+          <JourneyReport summary={full} onClose={() => setExporting(false)} />
+        </Suspense>
+      )}
     </div>
   )
 }
@@ -673,13 +839,33 @@ function Point({
   )
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
+function Detail({
+  label,
+  value,
+  icon,
+}: {
+  label: string
+  value: string
+  icon?: React.ReactNode
+}) {
+  // "Not recorded" is a different fact from a number, and is rendered as such
+  // rather than in the same weight as a measurement.
+  const recorded = value !== "Not recorded" && value !== "—"
+
   return (
     <div className="rounded-xl border border-border bg-input/25 p-3">
-      <span className="block text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+      <span className="flex items-center gap-1.5 text-[0.65rem] uppercase tracking-wide text-muted-foreground">
+        {icon && <span className="text-secondary">{icon}</span>}
         {label}
       </span>
-      <span className="mt-1 block truncate text-sm font-semibold text-foreground">
+      <span
+        className={cn(
+          "mt-1 block truncate text-sm",
+          recorded
+            ? "font-semibold text-foreground"
+            : "font-normal text-muted-foreground",
+        )}
+      >
         {value}
       </span>
     </div>

@@ -9,7 +9,8 @@ const {
     updateProfile,
     getGuardians,
     getWeeklyAnalytics,
-    getMonthlyAnalytics
+    getMonthlyAnalytics,
+    getSafetyAnalytics
 } = require("../controllers/userController");
 
 // ==========================================
@@ -33,5 +34,10 @@ router.get("/analytics", authMiddleware, getWeeklyAnalytics);
 
 // Monthly Safety Analytics (rolling 30 days, ?days=N to override)
 router.get("/analytics/monthly", authMiddleware, getMonthlyAnalytics);
+
+// Personal Safety Analytics dashboard — the monthly window plus longest
+// journey, most frequent destination, average safety score and guardian
+// responsiveness. Additive; the two routes above are unchanged.
+router.get("/analytics/safety", authMiddleware, getSafetyAnalytics);
 
 module.exports = router;

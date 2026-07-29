@@ -11,14 +11,37 @@ import type {
   AiJourneySummary,
   AiMeta,
   AssistantReply,
+  CurrentWeather,
   Guardian,
   GuardianAccount,
   GuardianDashboard,
+  ClientTimelineEventType,
+  Incident,
+  IncidentCategory,
+  IncidentCategoryMeta,
+  IncidentMapResult,
+  AdminAnalytics,
   Journey,
   JourneyRiskAnalysis,
+  JourneySummary,
   LocationPoint,
+  MediaConfig,
+  ModerationAction,
+  ModerationLogEntry,
+  ModerationQueue,
+  ModerationStatus,
   MonthlyAnalytics,
+  NotificationAction,
+  SafetyAnalytics,
+  TimelineEvent,
+  UploadedMedia,
+  VerificationScore,
+  NotificationFeed,
+  PushStatus,
+  RouteOption,
   SafetySummary,
+  ServerNotification,
+  ServerNotificationType,
   TravelMode,
   User,
   WeeklyAnalytics,
@@ -220,7 +243,15 @@ export const api = {
       auth: true,
     }),
 
-  updateLocation: (input: { journeyId: string; currentLocation: LocationPoint }) =>
+  // speedKmh is optional and additive: when the device reports it, the backend
+  // stores it on the journey's track and the summary uses it for maximum and
+  // average speed instead of differencing two fixes. Existing callers that
+  // omit it are unaffected.
+  updateLocation: (input: {
+    journeyId: string
+    currentLocation: LocationPoint
+    speedKmh?: number
+  }) =>
     request<{ currentLocation: LocationPoint; updatedAt: string }>(
       "/api/journey/update-location",
       { method: "PUT", body: input, auth: true },
@@ -237,6 +268,20 @@ export const api = {
       "/api/journey/safe-arrival",
       { method: "PUT", body: { journeyId }, auth: true },
     ),
+
+  // Answers a scheduled "Are you safe?" reminder. The journey stays ACTIVE —
+  // this only records that the traveller responded, which resets the
+  // missed-check-in escalation clock on the server.
+  confirmSafetyCheck: (journeyId: string) =>
+    request<{
+      journeyId: string
+      lastSafeConfirmationAt: string
+      status: Journey["status"]
+    }>("/api/journey/safety-check", {
+      method: "PUT",
+      body: { journeyId },
+      auth: true,
+    }),
 
   endJourney: (journeyId: string) =>
     request<{ journey: Journey }>("/api/journey/end", {
@@ -268,6 +313,31 @@ export const api = {
   reverseGeocode: (latitude: number, longitude: number) =>
     request<{ location: LocationPoint }>(
       `/api/maps/reverse-geocode?lat=${latitude}&lng=${longitude}`,
+      { auth: true },
+    ),
+
+  // Routes from a live position to the destination, for rerouting after a
+  // deviation. Read-only on the server: it recomputes and returns, and touches
+  // no Journey document, so a reroute cannot rewrite the record a guardian is
+  // watching. `mapsConfigured: false` means the server has no Maps key and the
+  // caller should keep navigating the original route rather than show nothing.
+  getDirections: (input: {
+    originLat: number
+    originLng: number
+    destLat: number
+    destLng: number
+  }) =>
+    request<{ routes: RouteOption[]; mapsConfigured: boolean }>(
+      `/api/maps/directions${toQueryString(input)}`,
+      { auth: true },
+    ),
+
+  // Current conditions at a point. `weather: null` means the upstream had
+  // nothing for these coordinates — the caller shows "unavailable" rather than
+  // treating it as a failure.
+  getWeather: (latitude: number, longitude: number) =>
+    request<{ weather: CurrentWeather | null }>(
+      `/api/maps/weather?lat=${latitude}&lng=${longitude}`,
       { auth: true },
     ),
 
@@ -335,6 +405,468 @@ export const api = {
       auth: true,
       role: "guardian",
     }),
+
+  // ==========================================
+  // Notifications
+  // ==========================================
+  //
+  // These endpoints serve both account types. Every call therefore names the
+  // role whose token should sign it: the backend derives the ownership filter
+  // from that token, so sending the wrong one returns a 403 rather than
+  // somebody else's alerts.
+
+  getUserNotifications: (query: NotificationQuery = {}) =>
+    request<NotificationFeed>(`/api/notifications/user${toQueryString(query)}`, {
+      auth: true,
+    }),
+
+  getGuardianNotifications: (query: NotificationQuery = {}) =>
+    request<NotificationFeed>(
+      `/api/notifications/guardian${toQueryString(query)}`,
+      { auth: true, role: "guardian" },
+    ),
+
+  markNotificationRead: (id: string, role: Role = "user") =>
+    request<{ notification: ServerNotification; unreadCount: number }>(
+      `/api/notifications/read/${id}`,
+      { method: "PUT", auth: true, role },
+    ),
+
+  markAllNotificationsRead: (role: Role = "user") =>
+    request<{ updated: number; unreadCount: number }>(
+      "/api/notifications/read-all",
+      { method: "PUT", auth: true, role },
+    ),
+
+  deleteNotification: (id: string, role: Role = "user") =>
+    request<{ notificationId: string }>(`/api/notifications/${id}`, {
+      method: "DELETE",
+      auth: true,
+      role,
+    }),
+
+  sendNotification: (input: {
+    title: string
+    message: string
+    type: ServerNotificationType
+    audience?: "user" | "guardian"
+    journeyId?: string
+    actions?: NotificationAction[]
+    data?: Record<string, string>
+  }) =>
+    request<{ delivered: number; notifications: ServerNotification[] }>(
+      "/api/notifications/send",
+      { method: "POST", body: input, auth: true },
+    ),
+
+  // ==========================================
+  // Push registration
+  // ==========================================
+
+  registerPushToken: (
+    input: { token: string; platform?: "web" | "android" | "ios" },
+    role: Role = "user",
+  ) =>
+    request<{ registered: boolean; pushConfigured: boolean }>(
+      "/api/notifications/token",
+      { method: "POST", body: input, auth: true, role },
+    ),
+
+  unregisterPushToken: (token: string, role: Role = "user") =>
+    request<{ removed: number }>("/api/notifications/token", {
+      method: "DELETE",
+      body: { token },
+      auth: true,
+      role,
+    }),
+
+  getNotificationStatus: (role: Role = "user") =>
+    request<{ push: PushStatus; unreadCount: number }>(
+      "/api/notifications/status",
+      { auth: true, role },
+    ),
+
+  // ==========================================
+  // Journey Timeline (Module 1)
+  // ==========================================
+
+  // Readable by the traveller AND by a guardian watching the journey, so the
+  // role is a parameter rather than fixed.
+  getJourneyTimeline: (journeyId: string, role: Role = "user") =>
+    request<{ journeyId: string; total: number; timeline: TimelineEvent[] }>(
+      `/api/journey/${journeyId}/timeline`,
+      { auth: true, role },
+    ),
+
+  // Records a client-observed event. The server accepts only the whitelisted
+  // types — a deviation, a checkpoint, a locally computed risk change — and
+  // de-duplicates repeats within a minute, so this is safe to call from a GPS
+  // loop. Returns `event: null` when the call was de-duplicated.
+  addTimelineEvent: (
+    journeyId: string,
+    input: {
+      type: ClientTimelineEventType
+      title?: string
+      description?: string
+      severity?: "info" | "success" | "warning" | "danger"
+      latitude?: number
+      longitude?: number
+      address?: string
+      meta?: Record<string, string>
+    },
+  ) =>
+    request<{ event: TimelineEvent | null }>(`/api/journey/${journeyId}/timeline`, {
+      method: "POST",
+      body: input,
+      auth: true,
+    }),
+
+  // ==========================================
+  // Journey Summary (Modules 2, 3, 7)
+  // ==========================================
+  //
+  // One endpoint behind the summary screen, the insights list and the exported
+  // report, so the three can never disagree on a number.
+  getJourneyFullSummary: (journeyId: string) =>
+    request<{ summary: JourneySummary }>(`/api/journey/${journeyId}/summary`, {
+      auth: true,
+    }),
+
+  // ==========================================
+  // Incidents (Modules 4, 5)
+  // ==========================================
+
+  getIncidentCategories: () =>
+    request<{ categories: IncidentCategoryMeta[]; statuses: string[] }>(
+      "/api/incidents/categories",
+      { auth: true },
+    ),
+
+  reportIncident: (input: {
+    category: IncidentCategory
+    description?: string
+    latitude: number
+    longitude: number
+    address?: string
+    anonymous?: boolean
+    journeyId?: string
+    occurredAt?: string
+    attachments?: { kind: "image" | "audio"; url: string }[]
+    // Ids returned by uploadMedia. Ownership is verified server-side.
+    media?: string[]
+  }) =>
+    request<{ incident: Incident }>("/api/incidents", {
+      method: "POST",
+      body: input,
+      auth: true,
+    }),
+
+  // The community safety map. Returns everyone's reports near a point;
+  // anonymous ones never carry an author.
+  getIncidentMap: (query: {
+    lat?: number
+    lng?: number
+    radius?: number
+    categories?: IncidentCategory[]
+    days?: number
+    limit?: number
+  } = {}) =>
+    request<IncidentMapResult>(
+      `/api/incidents/map${toQueryString({
+        ...query,
+        categories: query.categories?.length ? query.categories.join(",") : undefined,
+      })}`,
+      { auth: true },
+    ),
+
+  getMyIncidents: () =>
+    request<{ total: number; incidents: Incident[] }>("/api/incidents/mine", {
+      auth: true,
+    }),
+
+  getJourneyIncidents: (journeyId: string) =>
+    request<{ total: number; incidents: Incident[] }>(
+      `/api/incidents/journey/${journeyId}`,
+      { auth: true },
+    ),
+
+  voteIncident: (id: string, vote: "confirm" | "dispute") =>
+    request<{ incident: Incident }>(`/api/incidents/${id}/vote`, {
+      method: "PUT",
+      body: { vote },
+      auth: true,
+    }),
+
+  resolveIncident: (id: string) =>
+    request<{ incident: Incident }>(`/api/incidents/${id}/resolve`, {
+      method: "PUT",
+      auth: true,
+    }),
+
+  deleteIncident: (id: string) =>
+    request<{ incidentId: string }>(`/api/incidents/${id}`, {
+      method: "DELETE",
+      auth: true,
+    }),
+
+  // ==========================================
+  // Personal Safety Analytics (Module 6)
+  // ==========================================
+
+  getSafetyAnalytics: (days?: number) =>
+    request<{ analytics: SafetyAnalytics }>(
+      `/api/user/analytics/safety${days ? `?days=${days}` : ""}`,
+      { auth: true },
+    ),
+
+  // ==========================================
+  // Media (Modules 1 & 2)
+  // ==========================================
+
+  getMediaConfig: () =>
+    request<MediaConfig>("/api/media/config", { auth: true }),
+
+  // Uploads one file with progress. Uses XHR rather than fetch because fetch
+  // still has no upload-progress event, and a photo on a phone connection
+  // needs a progress bar — a spinner that sits there for thirty seconds reads
+  // as a hang.
+  uploadMedia: (
+    file: File,
+    { onProgress, signal }: {
+      onProgress?: (percent: number) => void
+      signal?: AbortSignal
+    } = {},
+  ) =>
+    uploadWithProgress<{ media: UploadedMedia; duplicate: boolean }>(
+      "/api/media/upload",
+      file,
+      { onProgress, signal },
+    ),
+
+  getMyMedia: () =>
+    request<{ total: number; media: UploadedMedia[] }>("/api/media/mine", {
+      auth: true,
+    }),
+
+  // Audio duration comes from the browser, which has already decoded the file
+  // to play it. Determining it server-side would mean shipping a decoder.
+  setMediaDuration: (id: string, durationSeconds: number) =>
+    request<{ media: UploadedMedia }>(`/api/media/${id}/duration`, {
+      method: "PUT",
+      body: { durationSeconds },
+      auth: true,
+    }),
+
+  deleteMedia: (id: string) =>
+    request<{ mediaId: string }>(`/api/media/${id}`, {
+      method: "DELETE",
+      auth: true,
+    }),
+
+  // ==========================================
+  // Community verification (Module 4)
+  // ==========================================
+
+  addIncidentComment: (
+    id: string,
+    input: { body: string; anonymous?: boolean },
+  ) =>
+    request<{ incident: Incident }>(`/api/incidents/${id}/comments`, {
+      method: "POST",
+      body: input,
+      auth: true,
+    }),
+
+  deleteIncidentComment: (id: string, commentId: string) =>
+    request<{ incident: Incident }>(
+      `/api/incidents/${id}/comments/${commentId}`,
+      { method: "DELETE", auth: true },
+    ),
+
+  // ==========================================
+  // Admin: moderation (Module 3)
+  // ==========================================
+  //
+  // Every one of these 403s for a non-admin account. The check is against the
+  // database, not a token claim, so revoking privilege takes effect at once.
+
+  getAdminMeta: () =>
+    request<{
+      moderationStatuses: { value: ModerationStatus; label: string; tone: string }[]
+      verificationScores: { value: VerificationScore; label: string; tone: string; hint: string }[]
+      actions: ModerationAction[]
+      reasonRequired: ModerationAction[]
+      admin: { id: string; name: string }
+    }>("/api/admin/meta", { auth: true }),
+
+  getModerationQueue: (query: {
+    status?: ModerationStatus
+    category?: IncidentCategory
+    limit?: number
+    skip?: number
+  } = {}) =>
+    request<ModerationQueue>(
+      `/api/admin/moderation/queue${toQueryString(query)}`,
+      { auth: true },
+    ),
+
+  moderateIncident: (
+    id: string,
+    input: { action: ModerationAction; reason?: string; duplicateOf?: string },
+  ) =>
+    request<{
+      incident?: Incident
+      deleted?: boolean
+      log: ModerationLogEntry
+    }>(`/api/admin/moderation/${id}/action`, {
+      method: "POST",
+      body: input,
+      auth: true,
+    }),
+
+  moderateComment: (
+    id: string,
+    commentId: string,
+    input: { hidden: boolean; reason?: string },
+  ) =>
+    request<{ incident: Incident; log: ModerationLogEntry }>(
+      `/api/admin/moderation/${id}/comment/${commentId}`,
+      { method: "PUT", body: input, auth: true },
+    ),
+
+  getIncidentModerationLog: (id: string) =>
+    request<{ total: number; log: ModerationLogEntry[] }>(
+      `/api/admin/moderation/${id}/log`,
+      { auth: true },
+    ),
+
+  getModerationLog: (limit?: number) =>
+    request<{ total: number; log: ModerationLogEntry[] }>(
+      `/api/admin/moderation/log${limit ? `?limit=${limit}` : ""}`,
+      { auth: true },
+    ),
+
+  // ==========================================
+  // Admin: analytics (Module 7)
+  // ==========================================
+
+  getAdminAnalytics: (query: {
+    granularity?: "daily" | "weekly" | "monthly"
+    days?: number
+  } = {}) =>
+    request<{ analytics: AdminAnalytics }>(
+      `/api/admin/analytics${toQueryString(query)}`,
+      { auth: true },
+    ),
+}
+
+// ==========================================
+// Upload transport
+// ==========================================
+//
+// XHR, not fetch: fetch has no upload-progress event, and a multi-megabyte
+// photo over a phone connection needs a real progress bar rather than an
+// indeterminate spinner.
+//
+// Errors are normalised into the same ApiError the rest of the client throws,
+// so callers handle upload failures exactly like any other API failure.
+function uploadWithProgress<T>(
+  path: string,
+  file: File,
+  {
+    onProgress,
+    signal,
+  }: { onProgress?: (percent: number) => void; signal?: AbortSignal } = {},
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const form = new FormData()
+    form.append("file", file)
+
+    const xhr = new XMLHttpRequest()
+    xhr.open("POST", `${API_BASE}${path}`)
+
+    const token = getToken()
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`)
+
+    // Content-Type is deliberately NOT set: the browser must add it itself so
+    // the multipart boundary is included. Setting it manually breaks parsing.
+
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable || !onProgress) return
+      onProgress(Math.round((event.loaded / event.total) * 100))
+    }
+
+    xhr.onload = () => {
+      let payload: { success?: boolean; message?: string; errors?: string[] } | null = null
+      try {
+        payload = JSON.parse(xhr.responseText)
+      } catch {
+        payload = null
+      }
+
+      if (xhr.status >= 200 && xhr.status < 300 && payload?.success !== false) {
+        resolve(payload as T)
+        return
+      }
+
+      if (xhr.status === 401) {
+        clearAuth()
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent(UNAUTHORIZED_EVENT, { detail: { role: "user" } }),
+          )
+        }
+      }
+
+      reject(
+        new ApiError(
+          payload?.message || "Upload failed. Please try again.",
+          xhr.status,
+          payload?.errors,
+        ),
+      )
+    }
+
+    xhr.onerror = () =>
+      reject(new ApiError("Can't reach the SHEild server. Check your connection.", 0))
+
+    xhr.ontimeout = () => reject(new ApiError("The upload timed out.", 0))
+
+    xhr.onabort = () => reject(new ApiError("Upload cancelled.", 0))
+
+    if (signal) {
+      if (signal.aborted) {
+        xhr.abort()
+        return
+      }
+      signal.addEventListener("abort", () => xhr.abort(), { once: true })
+    }
+
+    xhr.send(form)
+  })
+}
+
+type Role = "user" | "guardian"
+
+export type NotificationQuery = {
+  limit?: number
+  skip?: number
+  status?: "unread" | "read"
+  type?: ServerNotificationType
+  category?: string
+}
+
+// Drops undefined entries so an unset filter never becomes "?status=undefined".
+function toQueryString(query: Record<string, unknown>): string {
+  const params = new URLSearchParams()
+
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === "") continue
+    params.set(key, String(value))
+  }
+
+  const serialised = params.toString()
+  return serialised ? `?${serialised}` : ""
 }
 
 // Turns any thrown value into a message safe to render.

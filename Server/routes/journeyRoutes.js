@@ -14,7 +14,8 @@ const {
     endJourney,
     getJourneyHistory,
     triggerSOS,
-    confirmSafeArrival
+    confirmSafeArrival,
+    confirmSafetyCheck
 } = require("../controllers/journeyController");
 
 // ==========================================
@@ -46,6 +47,11 @@ router.put("/end", endJourney);
 
 // Confirm Safe Arrival
 router.put("/safe-arrival", confirmSafeArrival);
+
+// Answer a scheduled "Are you safe?" check. Keeps the journey ACTIVE — this
+// only records that the traveller responded, which is what stops the
+// missed-check-in escalation.
+router.put("/safety-check", confirmSafetyCheck);
 
 // Trigger Emergency SOS
 router.put("/sos", triggerSOS);

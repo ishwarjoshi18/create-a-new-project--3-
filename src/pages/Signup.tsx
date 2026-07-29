@@ -17,10 +17,12 @@ import { PhoneVerification } from "@/components/sheild/phone-verification-lazy"
 import { api, toErrorMessage } from "@/lib/api"
 import { normalizePhone } from "@/lib/utils"
 import { saveSession } from "@/lib/auth"
+import { useTranslation } from "@/src/i18n/useTranslation"
 import type { User as SheildUser } from "@/lib/types"
 
 export default function SignUpPage() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [phone, setPhone] = useState("")
@@ -48,24 +50,24 @@ export default function SignUpPage() {
     const cleanPhone = normalizePhone(phone)
 
     if (fullName.length < 2) {
-      setError("Please enter your full name.")
+      setError(t("auth.enterFullName"))
       return
     }
     if (!cleanEmail.includes("@") || cleanEmail.length < 5) {
-      setError("Please enter a valid email address.")
+      setError(t("auth.invalidEmail"))
       return
     }
     if (!/^\d{10}$/.test(cleanPhone)) {
-      setError("Please enter a valid 10-digit phone number.")
+      setError(t("auth.invalidPhone10"))
       return
     }
     // Matches the backend minimum so we fail fast instead of round-tripping.
     if (password.length < 8) {
-      setError("Password must be at least 8 characters.")
+      setError(t("auth.passwordMin8"))
       return
     }
     if (password !== confirm) {
-      setError("Passwords do not match.")
+      setError(t("auth.passwordsNoMatch"))
       return
     }
 
@@ -105,24 +107,24 @@ export default function SignUpPage() {
 
   if (created) {
     return (
-      <AuthShell badge="Account created">
+      <AuthShell badge={t("auth.accountCreatedBadge")}>
         <div className="relative w-full max-w-md animate-pop-in overflow-hidden rounded-[1.75rem] glass p-7 text-center shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
           <span className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[linear-gradient(135deg,#A855F7,#EC4899)] shadow-[0_0_30px_-6px_rgba(168,85,247,0.95)]">
             <ShieldCheck className="size-7 text-white" />
           </span>
 
           <h1 className="mt-5 text-2xl font-semibold tracking-tight">
-            Welcome, {created.fullName.split(" ")[0]}
+            {t("auth.welcomeName", { name: created.fullName.split(" ")[0] })}
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-            Your phone is verified and your SHEild account is ready.
+            {t("auth.phoneVerifiedReady")}
           </p>
 
           <div className="mt-6">
             <IdCallout
               id={created.sheildId}
-              label="Your SHEild ID"
-              caption="Share this with people you trust — they use it to register as your guardian and receive your live location."
+              label={t("auth.yourSheildId")}
+              caption={t("auth.sheildIdCaption")}
             />
           </div>
 
@@ -131,7 +133,7 @@ export default function SignUpPage() {
             onClick={() => navigate("/dashboard", { replace: true })}
             className="group mt-6 inline-flex w-full items-center justify-center gap-2 rounded-full bg-primary px-6 py-3 text-sm font-medium text-primary-foreground shadow-[0_0_30px_-6px_rgba(168,85,247,0.9)] transition-transform duration-300 hover:scale-[1.02]"
           >
-            Go to dashboard
+            {t("auth.goToDashboard")}
             <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
           </button>
         </div>
@@ -141,12 +143,12 @@ export default function SignUpPage() {
 
   if (pending) {
     return (
-      <AuthShell badge="Verify your phone">
+      <AuthShell badge={t("auth.verifyPhoneBadge")}>
         <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
           <PhoneVerification
             phone={pending.phone}
-            title="Confirm your number"
-            actionLabel="Verify & create account"
+            title={t("auth.confirmNumberTitle")}
+            actionLabel={t("auth.verifyCreateAccount")}
             onVerified={createAccount}
             onBack={() => setPending(null)}
           />
@@ -156,25 +158,24 @@ export default function SignUpPage() {
   }
 
   return (
-    <AuthShell badge="Create your SHEild account">
+    <AuthShell badge={t("auth.createBadge")}>
       <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
         <RoleToggle role="user" mode="signup" />
 
         <h1 className="mt-6 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-          Join the{" "}
+          {t("auth.joinTitlePrefix")}{" "}
           <span className="bg-[linear-gradient(120deg,#C084FC,#EC4899)] bg-clip-text text-transparent">
-            Circle
+            {t("auth.joinTitleHighlight")}
           </span>
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          Create your account and we&apos;ll send a one-time passcode to verify
-          your identity.
+          {t("auth.signupSubtitle")}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
           <Field
             icon={<User className="size-4 text-muted-foreground" />}
-            label="Full name"
+            label={t("auth.fullName")}
           >
             <input
               type="text"
@@ -188,7 +189,7 @@ export default function SignUpPage() {
 
           <Field
             icon={<Mail className="size-4 text-muted-foreground" />}
-            label="Email address"
+            label={t("auth.emailLabel")}
           >
             <input
               type="email"
@@ -202,7 +203,7 @@ export default function SignUpPage() {
 
           <Field
             icon={<Phone className="size-4 text-muted-foreground" />}
-            label="Phone number"
+            label={t("auth.phoneNumber")}
           >
             <input
               type="tel"
@@ -216,12 +217,12 @@ export default function SignUpPage() {
 
           <Field
             icon={<Lock className="size-4 text-muted-foreground" />}
-            label="Password"
+            label={t("auth.passwordLabel")}
             trailing={
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={showPassword ? t("common.hidePassword") : t("common.showPassword")}
                 className="text-muted-foreground transition-colors hover:text-foreground"
               >
                 {showPassword ? (
@@ -236,7 +237,7 @@ export default function SignUpPage() {
               type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Create a password"
+              placeholder={t("auth.createPasswordPlaceholder")}
               autoComplete="new-password"
               className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
             />
@@ -244,13 +245,13 @@ export default function SignUpPage() {
 
           <Field
             icon={<Lock className="size-4 text-muted-foreground" />}
-            label="Confirm password"
+            label={t("auth.confirmPassword")}
           >
             <input
               type={showPassword ? "text" : "password"}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              placeholder="Re-enter your password"
+              placeholder={t("auth.confirmPasswordPlaceholder")}
               autoComplete="new-password"
               className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
             />
@@ -270,11 +271,11 @@ export default function SignUpPage() {
             {loading ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Please wait
+                {t("common.pleaseWait")}
               </>
             ) : (
               <>
-                Continue
+                {t("common.continue")}
                 <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
               </>
             )}
@@ -282,12 +283,12 @@ export default function SignUpPage() {
         </form>
 
         <p className="mt-6 text-center text-sm text-muted-foreground">
-          Already protected?{" "}
+          {t("auth.alreadyProtected")}{" "}
           <Link
             to="/login"
             className="font-medium text-secondary transition-colors hover:text-foreground"
           >
-            Log in
+            {t("auth.logInLink")}
           </Link>
         </p>
       </div>

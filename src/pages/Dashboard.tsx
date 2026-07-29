@@ -25,11 +25,26 @@ import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import { VoiceTrigger } from "@/components/sheild/voice-trigger"
 import { CardSkeleton, ErrorState, PageLoader } from "@/components/sheild/states"
 import { AiInsightsCard } from "@/components/sheild/ai-insights-card"
+import {
+  AiStatusCard,
+  NearbyReportsCard,
+  RecentJourneysCard,
+  UpcomingJourneyCard,
+  WeatherCard,
+} from "@/components/sheild/dashboard-cards"
 import { api, ApiError } from "@/lib/api"
 import { useFocusTrap, useScrollLock } from "@/lib/focus"
+import { getCurrentLocation } from "@/lib/geo"
 import { saveUser } from "@/lib/auth"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
-import type { Journey, User, WeeklyAnalytics } from "@/lib/types"
+import { useTranslation } from "@/src/i18n/useTranslation"
+import type {
+  CurrentWeather,
+  Incident,
+  Journey,
+  User,
+  WeeklyAnalytics,
+} from "@/lib/types"
 
 type Action = {
   key: string
@@ -49,6 +64,7 @@ type DashboardData = {
 
 export default function DashboardPage() {
   const navigate = useNavigate()
+  const { t, language } = useTranslation()
   const { user: cachedUser, ready } = useRequireAuth()
   const [voiceOpen, setVoiceOpen] = useState(false)
   const voiceRef = useFocusTrap<HTMLDivElement>(voiceOpen)
@@ -91,6 +107,69 @@ export default function DashboardPage() {
     error: insightsError,
   } = useAsync(() => api.getInsights(), { enabled: ready })
 
+  // ==========================================
+  // Live surroundings
+  // ==========================================
+  //
+  // Weather and nearby reports both need the device position, so they are
+  // resolved together rather than prompting for location twice. Every one of
+  // these loads on its own: a dashboard that waits for its slowest panel is a
+  // dashboard that feels broken.
+
+  const { data: surroundings, loading: surroundingsLoading } = useAsync<{
+    weather: CurrentWeather | null
+    place: string | null
+    incidents: Incident[]
+    located: boolean
+  }>(
+    async () => {
+      let point: Awaited<ReturnType<typeof getCurrentLocation>> | null = null
+
+      try {
+        point = await getCurrentLocation()
+      } catch {
+        // A denied or unavailable GPS is a normal state here, not a failure:
+        // the cards say what they cannot show rather than erroring the page.
+        return { weather: null, place: null, incidents: [], located: false }
+      }
+
+      const [weather, reports] = await Promise.all([
+        api
+          .getWeather(point.latitude, point.longitude)
+          .then((r) => r.weather)
+          .catch(() => null),
+        api
+          .getIncidentMap({
+            lat: point.latitude,
+            lng: point.longitude,
+            radius: 5000,
+            days: 14,
+            limit: 20,
+          })
+          .then((r) => r.incidents)
+          .catch(() => []),
+      ])
+
+      return { weather, place: point.address, incidents: reports, located: true }
+    },
+    { enabled: ready },
+  )
+
+  // Which AI layer is actually answering. Cheap and unthrottled.
+  const { data: aiStatus, loading: aiStatusLoading } = useAsync(
+    () => api.getAiStatus().then((r) => r.ai).catch(() => null),
+    { enabled: ready },
+  )
+
+  // Recent journeys for the history strip.
+  const { data: historyData, loading: historyLoading } = useAsync(
+    () =>
+      cachedUser
+        ? api.getJourneyHistory(cachedUser.sheildId).catch(() => null)
+        : Promise.resolve(null),
+    { enabled: ready && !!cachedUser },
+  )
+
   // Escape closes the voice overlay.
   useEffect(() => {
     if (!voiceOpen) return
@@ -109,14 +188,16 @@ export default function DashboardPage() {
   const scoreState =
     trustScore >= 85 ? "Safe" : trustScore >= 70 ? "Moderate" : "Alert"
 
-  const name = user?.fullName?.split(" ")[0] ?? "there"
+  const name = user?.fullName?.split(" ")[0] ?? t("dashboard.there")
   const streak = user?.safetyStreak ?? analytics?.currentStreak ?? 0
   const guardianCount = user?.guardianIds?.length ?? 0
   const safeJourneys =
     user?.totalSafeJourneys ?? analytics?.thisWeek?.completedJourneys ?? 0
   const completionRate = analytics?.completionRate ?? 0
 
-  const today = new Date().toLocaleDateString(undefined, {
+  // Formatted in the active language, so the date reads naturally in Hindi
+  // ("सोमवार, 28 जुलाई") rather than in English inside a Hindi page.
+  const today = new Date().toLocaleDateString(language, {
     weekday: "long",
     day: "numeric",
     month: "long",
@@ -126,58 +207,58 @@ export default function DashboardPage() {
     {
       key: "journey",
       icon: <Navigation className="size-5 text-secondary" />,
-      title: "Start Journey",
-      desc: "Plan a route, analyze safety, and travel watched over.",
+      title: t("dashboard.actionJourneyTitle"),
+      desc: t("dashboard.actionJourneyDesc"),
       href: "/start-journey",
       accent: true,
     },
     {
       key: "guardians",
       icon: <Users className="size-5 text-secondary" />,
-      title: "Guardian Circle",
-      desc: "Manage the trusted people who look out for you.",
+      title: t("dashboard.actionGuardiansTitle"),
+      desc: t("dashboard.actionGuardiansDesc"),
       href: "/guardian",
     },
     {
       key: "history",
       icon: <History className="size-5 text-secondary" />,
-      title: "Journey History",
-      desc: "Review every journey you've taken with SHEild.",
+      title: t("dashboard.actionHistoryTitle"),
+      desc: t("dashboard.actionHistoryDesc"),
       href: "/history",
     },
     {
       key: "analytics",
       icon: <BarChart3 className="size-5 text-secondary" />,
-      title: "Safety Analytics",
-      desc: "Track your trust score, streaks and weekly trends.",
+      title: t("dashboard.actionAnalyticsTitle"),
+      desc: t("dashboard.actionAnalyticsDesc"),
       href: "/analytics",
     },
     {
       key: "voice",
       icon: <Mic className="size-5 text-secondary" />,
-      title: "Voice Trigger",
-      desc: "Hands-free safety. Say a command to act instantly.",
+      title: t("dashboard.actionVoiceTitle"),
+      desc: t("dashboard.actionVoiceDesc"),
       onClick: () => setVoiceOpen(true),
     },
     {
       key: "sos",
       icon: <Siren className="size-5 text-secondary" />,
-      title: "Emergency SOS",
-      desc: "Instantly alert guardians with your live location.",
+      title: t("dashboard.actionSosTitle"),
+      desc: t("dashboard.actionSosDesc"),
       href: "/sos",
     },
     {
       key: "assistant",
       icon: <Bot className="size-5 text-secondary" />,
-      title: "AI Assistant",
-      desc: "Ask safety questions and get instant guidance.",
+      title: t("dashboard.actionAssistantTitle"),
+      desc: t("dashboard.actionAssistantDesc"),
       href: "/assistant",
     },
     {
       key: "profile",
       icon: <UserCog className="size-5 text-secondary" />,
-      title: "Profile",
-      desc: "Update your details and account preferences.",
+      title: t("dashboard.actionProfileTitle"),
+      desc: t("dashboard.actionProfileDesc"),
       href: "/profile",
     },
   ]
@@ -208,16 +289,19 @@ export default function DashboardPage() {
                   <span className="absolute inline-flex size-full animate-ping rounded-full bg-secondary opacity-75" />
                   <span className="relative inline-flex size-1.5 rounded-full bg-secondary" />
                 </span>
-                You&apos;re protected · {today}
+                {t("dashboard.protectedToday", { date: today })}
               </span>
               <h1 className="mt-3 text-balance text-3xl font-semibold tracking-tight sm:text-4xl">
-                Welcome back,{" "}
+                {/* The name is a gradient span, rendered after the greeting
+                    prefix. The name trails the greeting in both English and
+                    Hindi, so no word-order surgery is needed. */}
+                {t("dashboard.welcomeBack")}{" "}
                 <span className="bg-[linear-gradient(120deg,#C084FC,#EC4899)] bg-clip-text text-transparent">
                   {name}
                 </span>
               </h1>
               <p className="mt-2 max-w-xl text-pretty text-sm text-muted-foreground">
-                Your guardian circle is active and every journey is watched over.
+                {t("dashboard.subtitle")}
               </p>
             </div>
 
@@ -227,7 +311,7 @@ export default function DashboardPage() {
               className="group inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3 text-sm font-semibold text-white shadow-[0_0_30px_-6px_rgba(168,85,247,0.9)] transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_40px_-6px_rgba(168,85,247,1)]"
             >
               <Navigation className="size-4 transition-transform duration-300 group-hover:rotate-12" />
-              Start a journey
+              {t("dashboard.startJourney")}
             </button>
           </header>
 
@@ -241,30 +325,30 @@ export default function DashboardPage() {
           <section className="mt-8 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatTile
               icon={<Flame className="size-4" />}
-              label="Safety streak"
+              label={t("dashboard.safetyStreak")}
               value={streak}
-              suffix={streak === 1 ? "journey" : "journeys"}
+              suffix={streak === 1 ? t("dashboard.journeySingular") : t("dashboard.journeyPlural")}
               loading={loading && !data}
             />
             <StatTile
               icon={<Users className="size-4" />}
-              label="Guardians"
+              label={t("dashboard.guardians")}
               value={guardianCount}
-              suffix={guardianCount === 1 ? "linked" : "linked"}
+              suffix={t("dashboard.linked")}
               loading={loading && !data}
             />
             <StatTile
               icon={<Route className="size-4" />}
-              label="Safe journeys"
+              label={t("dashboard.safeJourneys")}
               value={safeJourneys}
-              suffix="completed"
+              suffix={t("dashboard.completed")}
               loading={loading && !data}
             />
             <StatTile
               icon={<TrendingUp className="size-4" />}
-              label="Completion"
+              label={t("dashboard.completion")}
               value={Math.round(completionRate)}
-              suffix="% success"
+              suffix={t("dashboard.successSuffix")}
               loading={loading && !data}
             />
           </section>
@@ -293,6 +377,25 @@ export default function DashboardPage() {
             )}
           </section>
 
+          {/* Right now: what she is about to walk into, what has been
+              reported around her, and which AI layer is answering. */}
+          <section className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <WeatherCard
+              weather={surroundings?.weather ?? null}
+              place={surroundings?.place ?? null}
+              loading={surroundingsLoading && !surroundings}
+            />
+            <NearbyReportsCard
+              incidents={surroundings?.incidents ?? []}
+              located={surroundings?.located ?? false}
+              loading={surroundingsLoading && !surroundings}
+            />
+            <UpcomingJourneyCard
+              journey={data?.journey ?? null}
+              loading={loading && !data}
+            />
+          </section>
+
           {/* AI safety insights */}
           <section className="mt-4">
             <AiInsightsCard
@@ -302,9 +405,20 @@ export default function DashboardPage() {
             />
           </section>
 
+          <section className="mt-4 grid gap-4 md:grid-cols-2">
+            <RecentJourneysCard
+              journeys={historyData?.journeys ?? []}
+              loading={historyLoading && !historyData}
+            />
+            <AiStatusCard
+              status={aiStatus ?? null}
+              loading={aiStatusLoading && !aiStatus}
+            />
+          </section>
+
           <div className="mt-10 flex items-center gap-3">
             <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              Quick actions
+              {t("dashboard.quickActions")}
             </h2>
             <span className="h-px flex-1 bg-gradient-to-r from-border to-transparent" />
           </div>
@@ -331,20 +445,20 @@ export default function DashboardPage() {
             ref={voiceRef}
             role="dialog"
             aria-modal="true"
-            aria-label="Voice trigger"
+            aria-label={t("dashboard.voiceTrigger")}
             tabIndex={-1}
             className="relative w-full max-w-md animate-pop-in rounded-2xl glass p-6"
           >
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
                 <Mic className="size-5 text-secondary" />
-                Voice Trigger
+                {t("dashboard.voiceTrigger")}
               </h3>
               <button
                 type="button"
                 onClick={() => setVoiceOpen(false)}
                 className="flex size-8 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-input/50 hover:text-foreground"
-                aria-label="Close voice trigger"
+                aria-label={t("dashboard.closeVoiceTrigger")}
               >
                 <X className="size-4" />
               </button>
@@ -403,6 +517,17 @@ function SheScoreCard({
   safetyLevel?: string
   streak: number
 }) {
+  const { t } = useTranslation()
+
+  // `state` stays the English discriminator that drives the tone below; only
+  // the text shown to the user is translated.
+  const stateLabel =
+    state === "Safe"
+      ? t("dashboard.stateSafe")
+      : state === "Moderate"
+        ? t("dashboard.stateModerate")
+        : t("dashboard.stateAlert")
+
   const tone =
     state === "Safe"
       ? {
@@ -442,13 +567,13 @@ function SheScoreCard({
       <div className="relative flex items-center justify-between">
         <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
           <ShieldCheck className="size-4 text-secondary" />
-          SHE Score
+          {t("dashboard.sheScore")}
         </span>
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ${tone.bg} ${tone.text} ${tone.ring}`}
         >
           <CircleDot className="size-3" />
-          {state}
+          {stateLabel}
         </span>
       </div>
 
@@ -487,17 +612,19 @@ function SheScoreCard({
             <span className={`text-4xl font-semibold tracking-tight ${tone.text}`}>
               {score}
             </span>
-            <span className="text-[0.7rem] text-muted-foreground">out of 100</span>
+            <span className="text-[0.7rem] text-muted-foreground">
+              {t("dashboard.outOf100")}
+            </span>
           </div>
         </div>
 
         <div className="min-w-0 flex-1 text-center sm:text-left">
           <p className="text-sm leading-relaxed text-muted-foreground">
             {state === "Safe"
-              ? "Your surroundings look safe. Guardians are on standby."
+              ? t("dashboard.safeMessage")
               : state === "Moderate"
-                ? "Stay alert in this area. Keep your guardians close."
-                : "Caution advised. Consider triggering SOS if you feel unsafe."}
+                ? t("dashboard.moderateMessage")
+                : t("dashboard.alertMessage")}
           </p>
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
@@ -509,7 +636,9 @@ function SheScoreCard({
             )}
             <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/15 px-3 py-1 text-xs font-medium text-secondary ring-1 ring-primary/40">
               <Flame className="size-3.5" />
-              {streak} safe journey{streak === 1 ? "" : "s"} in a row
+              {streak === 1
+                ? t("dashboard.streakInARowOne", { count: streak })
+                : t("dashboard.streakInARow", { count: streak })}
             </span>
           </div>
         </div>

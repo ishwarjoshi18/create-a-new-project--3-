@@ -368,6 +368,120 @@ export function toKmh(speedMps: number | null | undefined): number | null {
 }
 
 // ==========================================
+// Speed advisory
+// ==========================================
+//
+// SHEild receives no posted speed limits. Google Directions does not return
+// them, the Roads API's speedLimits endpoint is Enterprise-only, and no other
+// source is integrated. So this deliberately does NOT claim "you are over the
+// limit" — it compares the live reading against what the chosen travel mode
+// normally sustains, which is a statement SHEild can actually stand behind.
+//
+// It earns its place on a safety app rather than a speedometer: a phone
+// declaring 90 km/h on a journey the traveller started as "Walk" almost always
+// means she is in a stranger's vehicle, and that is worth surfacing. The
+// opposite reading — a Cab crawling at 3 km/h — is the other half of the same
+// signal.
+
+export type TravelModeName =
+  | "Walk"
+  | "Bike"
+  | "Car"
+  | "Cab"
+  | "Auto"
+  | "Bus"
+  | "Metro"
+
+// Typical sustained speed in km/h for each mode. `advisory` is the point past
+// which the reading stops matching the mode; `cruise` is the ordinary upper end
+// of normal travel, used only to draw the gauge, never to warn.
+const MODE_ENVELOPE: Record<TravelModeName, { cruise: number; advisory: number }> = {
+  Walk: { cruise: 6, advisory: 12 },
+  Bike: { cruise: 25, advisory: 45 },
+  Car: { cruise: 60, advisory: 85 },
+  Cab: { cruise: 60, advisory: 85 },
+  Auto: { cruise: 40, advisory: 60 },
+  Bus: { cruise: 45, advisory: 70 },
+  Metro: { cruise: 60, advisory: 90 },
+}
+
+// Used when the journey records no travel mode. The widest envelope of the set,
+// so an unknown mode never produces a warning a known one would not.
+const DEFAULT_ENVELOPE = { cruise: 60, advisory: 90 }
+
+export function speedEnvelope(mode: string | null | undefined) {
+  if (!mode) return DEFAULT_ENVELOPE
+  return MODE_ENVELOPE[mode as TravelModeName] ?? DEFAULT_ENVELOPE
+}
+
+export type SpeedAdvisory = {
+  // "unknown" when the device reports no speed at all — a desktop browser, or
+  // a phone that has not yet produced two fixes. Never silently "normal".
+  level: "unknown" | "stopped" | "normal" | "brisk" | "over"
+  speedKmh: number | null
+  // Where the reading sits inside the mode's envelope, 0-1, for the gauge.
+  fraction: number
+  label: string
+  // Populated only at "over". This is the text shown as a warning, and it says
+  // what it is measuring rather than implying a posted limit.
+  warning: string | null
+}
+
+// Below this a GPS reading is drift from a stationary device, not travel.
+const STATIONARY_KMH = 2
+
+export function readSpeed(
+  speedKmh: number | null,
+  travelMode: string | null | undefined,
+): SpeedAdvisory {
+  const { cruise, advisory } = speedEnvelope(travelMode)
+  const mode = travelMode || "this journey"
+
+  if (speedKmh == null || Number.isNaN(speedKmh)) {
+    return {
+      level: "unknown",
+      speedKmh: null,
+      fraction: 0,
+      label: "Speed unavailable",
+      warning: null,
+    }
+  }
+
+  const fraction = Math.max(0, Math.min(1, speedKmh / advisory))
+
+  if (speedKmh < STATIONARY_KMH) {
+    return {
+      level: "stopped",
+      speedKmh,
+      fraction,
+      label: "Stopped",
+      warning: null,
+    }
+  }
+
+  if (speedKmh > advisory) {
+    return {
+      level: "over",
+      speedKmh,
+      fraction: 1,
+      label: `${Math.round(speedKmh)} km/h`,
+      warning:
+        travelMode === "Walk" || travelMode === "Bike"
+          ? `${Math.round(speedKmh)} km/h is far above ${mode} pace — are you in a vehicle?`
+          : `${Math.round(speedKmh)} km/h is above the usual pace for ${mode}. SHEild has no posted speed limit for this road.`,
+    }
+  }
+
+  return {
+    level: speedKmh > cruise ? "brisk" : "normal",
+    speedKmh,
+    fraction,
+    label: `${Math.round(speedKmh)} km/h`,
+    warning: null,
+  }
+}
+
+// ==========================================
 // Route state
 // ==========================================
 

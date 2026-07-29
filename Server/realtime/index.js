@@ -16,8 +16,45 @@ const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 
 const Guardian = require("../models/Guardian");
+const Journey = require("../models/Journey");
 const { SERVER_EVENTS, CLIENT_EVENTS, ALERT_CATEGORIES, ALERT_SEVERITIES } =
     require("./events");
+
+// Required lazily inside the handlers, not at module load: timelineService
+// requires this file back (for emitToUser), and requiring it at the top would
+// be a cycle that resolves to an empty object on whichever side loads second.
+let timelineService = null;
+
+const getTimelineService = () => {
+    if (!timelineService) timelineService = require("../services/timelineService");
+    return timelineService;
+};
+
+// The journey a guardian's activity should be recorded against: the one
+// currently running for that traveller. Returns null when nothing is active,
+// which is the common case (a guardian opening the portal between journeys)
+// and is not an error.
+const findActiveJourney = async (sheildId) => {
+
+    try {
+
+        const User = require("../models/User");
+
+        const user = await User.findOne({ sheildId }).select("_id").lean();
+
+        if (!user) return null;
+
+        return Journey.findOne({
+            userId: user._id,
+            status: { $in: ["Active", "Emergency"] }
+        })
+            .select("_id userId")
+            .lean();
+
+    } catch {
+        return null;
+    }
+};
 
 let io = null;
 
@@ -215,6 +252,18 @@ const register = (socket) => {
             relation: identity.relation,
             at: Date.now()
         });
+
+        // Records "guardian connected" on the live journey's timeline, if one
+        // is running. Fire-and-forget: a socket handshake must never wait on a
+        // database write, and a failed record must never drop the connection.
+        void findActiveJourney(identity.sheildId).then((journey) => {
+            if (!journey) return;
+            return getTimelineService().recordGuardianConnected(journey, {
+                sheildId: identity.sheildId,
+                guardianName: identity.name,
+                relation: identity.relation
+            });
+        }).catch(() => { /* logged inside the service */ });
     }
 
     io.to(channel).emit(SERVER_EVENTS.PRESENCE, snapshot(identity.sheildId));
@@ -306,6 +355,26 @@ const register = (socket) => {
             journeyId: asText(payload.journeyId, 64),
             at: Date.now()
         });
+
+        // Durable record of the acknowledgement. This is the row the journey
+        // summary measures guardian response time against, so it has to be
+        // written here — the socket emit above is transient and a guardian who
+        // acknowledged would otherwise appear never to have responded.
+        //
+        // The journey is resolved server-side rather than trusted from the
+        // payload: a guardian could otherwise acknowledge an arbitrary id.
+        void findActiveJourney(identity.sheildId).then((journey) => {
+            if (!journey) return;
+            return getTimelineService().recordGuardianAcknowledged(
+                journey._id,
+                journey.userId,
+                {
+                    sheildId: identity.sheildId,
+                    guardianName: identity.name,
+                    relation: identity.relation
+                }
+            );
+        }).catch(() => { /* logged inside the service */ });
     });
 
     socket.on(CLIENT_EVENTS.PRESENCE_SYNC, () => {

@@ -25,9 +25,22 @@ export type MapMarker = {
   id: string
   lat: number
   lng: number
-  kind: "start" | "destination" | "current" | NearbyKind
+  kind: "start" | "destination" | "current" | NearbyKind | "incident"
   label: string
   sub?: string
+  // Overrides the kind's default colour. Used by the community safety map,
+  // where every incident category has its own colour — declaring eight more
+  // marker kinds would duplicate the category table that already exists in
+  // constants/incident.js. Existing callers pass neither and are unaffected.
+  color?: string
+  // Overrides the glyph rendered inside the pin (Leaflet engine).
+  glyph?: string
+  // How many reports this one marker stands for. Above 1 it is drawn as a
+  // counted cluster — larger, with the number inside — instead of a pin.
+  // Callers that pass nothing get the previous single-marker rendering.
+  count?: number
+  // Fired when the marker is clicked, so the map can drive a detail panel.
+  onClick?: () => void
 }
 
 // One visual language for both engines.
@@ -42,6 +55,21 @@ export const MARKER_STYLE: Record<
   hospital: { color: "#F87171", glyph: "H", ring: "rgba(248,113,113,0.3)" },
   petrol: { color: "#FBBF24", glyph: "F", ring: "rgba(251,191,36,0.3)" },
   metro: { color: "#34D399", glyph: "M", ring: "rgba(52,211,153,0.3)" },
+  incident: { color: "#F43F5E", glyph: "!", ring: "rgba(244,63,94,0.35)" },
+}
+
+// Resolves a marker's final appearance, applying any per-marker override.
+function markerStyle(marker: MapMarker) {
+  const base = MARKER_STYLE[marker.kind] ?? MARKER_STYLE.incident
+  if (!marker.color && !marker.glyph) return base
+
+  return {
+    color: marker.color ?? base.color,
+    glyph: marker.glyph ?? base.glyph,
+    // Derived from the override so the halo matches the pin. Hex with an
+    // alpha suffix is understood by every engine used here.
+    ring: marker.color ? `${marker.color}59` : base.ring,
+  }
 }
 
 export const NEARBY_LABEL: Record<NearbyKind, string> = {
@@ -94,12 +122,31 @@ export type MapControls = {
   fitRoute: () => void
 }
 
+// One route drawn on the map in its own colour.
+//
+// Additive: when `routeLayers` is supplied it replaces `polyline` /
+// `alternatePolylines` for that map. Every existing caller passes neither and
+// is completely unaffected.
+export type RouteLayer = {
+  id: string
+  polyline: string
+  color: string
+  selected: boolean
+  label?: string
+}
+
 type MapViewProps = {
   markers: MapMarker[]
   // Encoded polyline of the active route.
   polyline?: string
   // Encoded polylines of non-selected alternatives, drawn faintly behind.
   alternatePolylines?: string[]
+  // Several routes at once, each in its own colour, with the selected one
+  // drawn thicker and on top. Takes precedence over `polyline` when present.
+  routeLayers?: RouteLayer[]
+  // Fired when a route line is clicked, so the map can drive selection the way
+  // a map app does.
+  onSelectRoute?: (id: string) => void
   emergency?: boolean
   className?: string
   // Navigation mode: keep the map centred on the live position instead of
@@ -111,6 +158,134 @@ type MapViewProps = {
   onUserInteract?: () => void
   // Hides Leaflet's own control so custom chrome can replace it.
   hideDefaultZoom?: boolean
+  // Device course in degrees clockwise from north. Rotates the cone on the
+  // "you are here" marker so it points the way the traveller is facing.
+  // Null on a device that reports no course; the cone is then hidden rather
+  // than left pointing north, which would be a lie.
+  heading?: number | null
+}
+
+// ==========================================
+// Live position marker
+// ==========================================
+//
+// The current-position marker is managed apart from every other marker, and
+// this is the difference between a map that shows where you were and one that
+// feels like navigation.
+//
+// The rest of the markers are static for the life of a journey, so they are
+// cleared and redrawn whenever the data changes. Doing that to the live
+// position instead makes it teleport: a GPS fix lands every second or two and
+// the dot jumps between them. Here it is created once and then eased between
+// fixes on requestAnimationFrame, so movement reads as movement.
+
+// How long the marker takes to travel between two fixes. Slightly longer than
+// a typical fix interval, so the dot is still gliding when the next one lands
+// rather than arriving and waiting.
+const MARKER_EASE_MS = 900
+
+// A jump larger than this is a repositioning, not travel — a first fix, a
+// tunnel exit, a route change. Animating across it would send the dot sailing
+// over half the city, so it is applied instantly.
+const MARKER_TELEPORT_METERS = 400
+
+const easeOut = (t: number) => 1 - (1 - t) * (1 - t)
+
+function metersApart(a: LatLng, b: LatLng): number {
+  // Equirectangular approximation. Only ever compared against a threshold, so
+  // the sub-metre error a full haversine would remove does not matter, and
+  // this runs on every animation frame.
+  const dLat = (b.lat - a.lat) * 111320
+  const dLng = (b.lng - a.lng) * 111320 * Math.cos((a.lat * Math.PI) / 180)
+  return Math.hypot(dLat, dLng)
+}
+
+/**
+ * Eases a marker from `from` to `to`, calling `apply` on each frame.
+ * Returns a cancel function; calling it stops the animation where it stands.
+ */
+function easeMarker(
+  from: LatLng,
+  to: LatLng,
+  apply: (point: LatLng) => void,
+): () => void {
+  // Instant for a teleport, and for anyone who has asked for less motion.
+  const reduced =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+
+  if (reduced || metersApart(from, to) > MARKER_TELEPORT_METERS) {
+    apply(to)
+    return () => {}
+  }
+
+  let frame = 0
+  const start = performance.now()
+
+  const step = (at: number) => {
+    const progress = Math.min(1, (at - start) / MARKER_EASE_MS)
+    const eased = easeOut(progress)
+
+    apply({
+      lat: from.lat + (to.lat - from.lat) * eased,
+      lng: from.lng + (to.lng - from.lng) * eased,
+    })
+
+    if (progress < 1) frame = requestAnimationFrame(step)
+  }
+
+  frame = requestAnimationFrame(step)
+  return () => cancelAnimationFrame(frame)
+}
+
+// The live-position pin: a dot with a heading cone above it. The cone lives in
+// its own element so the bearing can be updated with a CSS transform, without
+// rebuilding the icon — rebuilding it on every heading change would restart the
+// position animation and undo the smoothing above.
+function currentMarkerHtml(): string {
+  const style = MARKER_STYLE.current
+
+  return `
+    <div style="position:relative;width:40px;height:40px;display:flex;align-items:center;justify-content:center;">
+      <span data-bearing style="
+        position:absolute;
+        inset:0;
+        display:flex;
+        align-items:flex-start;
+        justify-content:center;
+        opacity:0;
+        transition:transform 400ms cubic-bezier(0.22,1,0.36,1), opacity 250ms ease-out;
+      ">
+        <svg width="15" height="13" viewBox="0 0 15 13" aria-hidden="true">
+          <path d="M7.5 0 L14 12 L7.5 8.8 L1 12 Z"
+                fill="${style.color}"
+                stroke="rgba(255,255,255,0.92)"
+                stroke-width="1.2"
+                stroke-linejoin="round" />
+        </svg>
+      </span>
+      <span style="
+        width:18px;height:18px;border-radius:9999px;
+        background:${style.color};
+        border:3px solid rgba(255,255,255,0.92);
+        box-shadow:0 0 0 6px ${style.ring}, 0 6px 16px -4px rgba(0,0,0,0.6);
+      "></span>
+    </div>
+  `
+}
+
+/** Points the heading cone, or hides it when the device reports no course. */
+function applyBearing(root: Element | null | undefined, heading: number | null) {
+  const cone = root?.querySelector?.("[data-bearing]")
+  if (!(cone instanceof globalThis.HTMLElement)) return
+
+  if (heading == null || Number.isNaN(heading)) {
+    cone.style.opacity = "0"
+    return
+  }
+
+  cone.style.opacity = "1"
+  cone.style.transform = `rotate(${heading}deg)`
 }
 
 // Memoised: redrawing markers and polylines is the most expensive thing on
@@ -145,8 +320,39 @@ function routeColor(emergency: boolean) {
 // Leaflet (no API key required)
 // ==========================================
 
+// A clustered marker grows with what it contains, so a junction with twenty
+// reports reads as heavier than one with two before the number is even read.
+function clusterSize(count: number) {
+  if (count >= 25) return 46
+  if (count >= 10) return 40
+  if (count >= 5) return 36
+  return 32
+}
+
 function markerHtml(marker: MapMarker) {
-  const style = MARKER_STYLE[marker.kind]
+  const style = markerStyle(marker)
+  const count = marker.count ?? 1
+
+  if (count > 1) {
+    const size = clusterSize(count)
+
+    return `
+      <div style="
+        position:relative;
+        width:${size}px;height:${size}px;
+        display:flex;align-items:center;justify-content:center;
+        border-radius:9999px;
+        background:${style.color};
+        color:#0b1026;
+        font-weight:700;
+        font-size:${size >= 40 ? 13 : 11}px;
+        font-family:ui-sans-serif,system-ui,sans-serif;
+        box-shadow:0 0 0 5px ${style.ring}, 0 6px 18px -4px rgba(0,0,0,0.7);
+        border:2px solid rgba(255,255,255,0.9);
+      ">${count > 99 ? "99+" : count}</div>
+    `
+  }
+
   const primary = marker.kind === "start" || marker.kind === "destination"
   const size = primary ? 34 : marker.kind === "current" ? 26 : 24
 
@@ -184,16 +390,24 @@ function LeafletMapView({
   markers,
   polyline,
   alternatePolylines = [],
+  routeLayers,
+  onSelectRoute,
   emergency = false,
   className,
   follow = false,
   controlsRef,
   onUserInteract,
   hideDefaultZoom = false,
+  heading = null,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<LeafletNS.Map | null>(null)
   const layerRef = useRef<LeafletNS.LayerGroup | null>(null)
+  // The live-position marker is held outside the redrawn layer so it can be
+  // eased between fixes instead of being destroyed and recreated on each one.
+  const currentPinRef = useRef<LeafletNS.Marker | null>(null)
+  const currentAtRef = useRef<LatLng | null>(null)
+  const cancelEaseRef = useRef<(() => void) | null>(null)
   // The whole route is framed once per route; after that the view belongs to
   // the user (or to follow mode), so it is not re-fitted on every GPS tick.
   const fittedKeyRef = useRef<string>("")
@@ -203,6 +417,8 @@ function LeafletMapView({
   const markersRef = useRef<MapMarker[]>(markers)
   markersRef.current = markers
   const fitRef = useRef<(() => void) | null>(null)
+  const selectRef = useRef(onSelectRoute)
+  selectRef.current = onSelectRoute
 
   // Create the map once, after the library has loaded.
   const [leaflet, setLeaflet] = useState<typeof LeafletNS | null>(null)
@@ -264,13 +480,72 @@ function LeafletMapView({
     }
 
     return () => {
+      cancelEaseRef.current?.()
+      cancelEaseRef.current = null
       map.remove()
       mapRef.current = null
       layerRef.current = null
+      currentPinRef.current = null
+      currentAtRef.current = null
       if (controlsRef) controlsRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [leaflet])
+
+  // ---- Live position -----------------------------------------------------
+  //
+  // Its own effect, and its own marker instance. Everything else on the map is
+  // static for the life of a journey; this is the one thing that moves, and it
+  // is the only thing that has to move smoothly.
+
+  useEffect(() => {
+    const L = leaflet
+    const map = mapRef.current
+    if (!L || !map) return
+
+    const current = markers.find((marker) => marker.kind === "current")
+
+    if (!current) {
+      cancelEaseRef.current?.()
+      cancelEaseRef.current = null
+      currentPinRef.current?.remove()
+      currentPinRef.current = null
+      currentAtRef.current = null
+      return
+    }
+
+    const target = { lat: current.lat, lng: current.lng }
+
+    if (!currentPinRef.current) {
+      currentPinRef.current = L.marker([target.lat, target.lng], {
+        icon: L.divIcon({
+          html: currentMarkerHtml(),
+          className: "",
+          iconSize: [40, 40],
+          iconAnchor: [20, 20],
+        }),
+        // Above every other pin and every route line: it is the one marker
+        // that must never be hidden underneath something else.
+        zIndexOffset: 1200,
+        keyboard: false,
+        interactive: false,
+      }).addTo(map)
+
+      currentAtRef.current = target
+    } else {
+      const from = currentAtRef.current ?? target
+      const pin = currentPinRef.current
+
+      cancelEaseRef.current?.()
+      cancelEaseRef.current = easeMarker(from, target, (point) => {
+        pin.setLatLng([point.lat, point.lng])
+      })
+
+      currentAtRef.current = target
+    }
+
+    applyBearing(currentPinRef.current.getElement(), heading)
+  }, [leaflet, markers, heading])
 
   // Redraw markers and routes whenever the data changes.
   useEffect(() => {
@@ -281,7 +556,69 @@ function LeafletMapView({
 
     layer.clearLayers()
 
-    for (const encoded of alternatePolylines) {
+    // Multi-route mode: every route in its own colour, unselected ones first
+    // so the selected line always sits on top rather than being crossed out by
+    // whichever route happens to be drawn last.
+    const layers = routeLayers ?? []
+    const multi = layers.length > 0
+
+    if (multi) {
+      const ordered = [
+        ...layers.filter((r) => !r.selected),
+        ...layers.filter((r) => r.selected),
+      ]
+
+      for (const entry of ordered) {
+        const routePath = decodePolyline(entry.polyline)
+        if (routePath.length < 2) continue
+
+        const latLngs = routePath.map((p) => [p.lat, p.lng] as [number, number])
+
+        // Dark casing keeps every colour readable over dark tiles.
+        L.polyline(latLngs, {
+          color: "#0b1026",
+          weight: entry.selected ? 12 : 8,
+          opacity: entry.selected ? 0.7 : 0.4,
+          interactive: false,
+        }).addTo(layer)
+
+        const line = L.polyline(latLngs, {
+          color: entry.color,
+          weight: entry.selected ? 7 : 4,
+          opacity: entry.selected ? 1 : 0.55,
+          // A selected route reads as one continuous line; the rest are dashed
+          // so they stay legible where two routes share a road.
+          dashArray: entry.selected ? undefined : "7 9",
+          // Wide invisible hit area — a 4px line is unhittable on a phone.
+          bubblingMouseEvents: false,
+        }).addTo(layer)
+
+        const element = (line as unknown as { getElement?: () => Element | null })
+          .getElement?.()
+
+        if (selectRef.current) {
+          line.on("click", () => selectRef.current?.(entry.id))
+          // The rendered path is an SVG element, so the cursor can say it is
+          // clickable.
+          if (element instanceof globalThis.SVGElement) {
+            element.style.cursor = "pointer"
+          }
+        }
+
+        // Draw the selected route on. getTotalLength() gives the exact path
+        // length, so the dash animation covers the whole line rather than a
+        // guessed constant.
+        if (entry.selected && element instanceof globalThis.SVGPathElement) {
+          const length = Math.ceil(element.getTotalLength())
+          element.style.setProperty("--route-length", String(length))
+          element.classList.add("route-draw")
+        }
+
+        if (entry.label) line.bindTooltip(entry.label, { sticky: true })
+      }
+    }
+
+    for (const encoded of multi ? [] : alternatePolylines) {
       const path = decodePolyline(encoded)
       if (path.length < 2) continue
       L.polyline(
@@ -290,10 +627,14 @@ function LeafletMapView({
       ).addTo(layer)
     }
 
-    const path = polyline ? decodePolyline(polyline) : fallbackPath(markers)
-    const isFallback = !polyline
+    const path = multi
+      ? decodePolyline(layers.find((r) => r.selected)?.polyline ?? layers[0].polyline)
+      : polyline
+        ? decodePolyline(polyline)
+        : fallbackPath(markers)
+    const isFallback = !multi && !polyline
 
-    if (path.length >= 2) {
+    if (!multi && path.length >= 2) {
       // Casing underneath makes the route readable over dark tiles.
       L.polyline(
         path.map((p) => [p.lat, p.lng] as [number, number]),
@@ -311,8 +652,13 @@ function LeafletMapView({
       ).addTo(layer)
     }
 
+    // The live position is deliberately absent from this loop: it is owned by
+    // the effect above, which eases it between fixes. Clearing and recreating
+    // it here would make it teleport on every redraw.
     for (const marker of markers) {
-      L.marker([marker.lat, marker.lng], {
+      if (marker.kind === "current") continue
+
+      const pin = L.marker([marker.lat, marker.lng], {
         icon: L.divIcon({
           html: markerHtml(marker),
           className: "",
@@ -320,18 +666,21 @@ function LeafletMapView({
           iconAnchor: [17, 17],
         }),
         zIndexOffset:
-          marker.kind === "current"
-            ? 1000
-            : marker.kind === "start" || marker.kind === "destination"
-              ? 500
-              : 0,
-      })
-        .addTo(layer)
-        .bindPopup(
+          marker.kind === "start" || marker.kind === "destination" ? 500 : 0,
+      }).addTo(layer)
+
+      // A marker with its own click handler drives a detail panel instead of a
+      // popup — the community map shows a full incident card, which does not
+      // fit in a Leaflet tooltip.
+      if (marker.onClick) {
+        pin.on("click", marker.onClick)
+      } else {
+        pin.bindPopup(
           `<strong>${escapeHtml(marker.label)}</strong>${
             marker.sub ? `<br/><span>${escapeHtml(marker.sub)}</span>` : ""
           }`,
         )
+      }
     }
 
     // Framing. Re-fitting on every GPS tick would fight both the user and
@@ -354,12 +703,25 @@ function LeafletMapView({
     fitRef.current = fit
 
     // Identity of the thing being framed: route shape plus its endpoints.
-    const fitKey = `${polyline ?? ""}|${focus.length}|${focus[0]?.join(",") ?? ""}`
+    const fitKey = multi
+      ? `multi|${layers.map((r) => r.id).join("-")}|${focus.length}`
+      : `${polyline ?? ""}|${focus.length}|${focus[0]?.join(",") ?? ""}`
     const current = markers.find((m) => m.kind === "current")
 
     if (followRef.current && current) {
-      const zoom = Math.max(map.getZoom() ?? 0, 16)
-      map.setView([current.lat, current.lng], zoom, { animate: true })
+      // Panning is smooth; changing zoom is not, so the zoom is only forced
+      // the first time follow mode takes hold. After that the camera glides
+      // alongside the marker instead of snapping to it on every fix.
+      const zoom = map.getZoom() ?? 0
+      if (zoom < 16) {
+        map.setView([current.lat, current.lng], 16, { animate: true })
+      } else {
+        map.panTo([current.lat, current.lng], {
+          animate: true,
+          duration: 0.9,
+          easeLinearity: 0.3,
+        })
+      }
       fittedKeyRef.current = fitKey
     } else if (fittedKeyRef.current !== fitKey) {
       fit()
@@ -367,8 +729,9 @@ function LeafletMapView({
     }
 
     // The container is often sized by a parent that settles after paint.
-    setTimeout(() => map.invalidateSize(), 0)
-  }, [leaflet, markers, polyline, alternatePolylines, emergency, follow])
+    const resize = setTimeout(() => map.invalidateSize(), 0)
+    return () => clearTimeout(resize)
+  }, [leaflet, markers, polyline, alternatePolylines, routeLayers, emergency, follow])
 
   return (
     <div ref={containerRef} className={className} role="application" aria-label="Journey map">
@@ -452,21 +815,31 @@ function GoogleMapView({
   markers,
   polyline,
   alternatePolylines = [],
+  routeLayers,
+  onSelectRoute,
   emergency = false,
   className,
   follow = false,
   controlsRef,
   onUserInteract,
   hideDefaultZoom = false,
+  heading = null,
 }: MapViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<any>(null)
   const overlaysRef = useRef<any[]>([])
+  // Same split as the Leaflet engine: the live position is its own marker,
+  // eased between fixes rather than destroyed and rebuilt with the overlays.
+  const currentPinRef = useRef<any>(null)
+  const currentAtRef = useRef<LatLng | null>(null)
+  const cancelEaseRef = useRef<(() => void) | null>(null)
   const fittedKeyRef = useRef<string>("")
   const followRef = useRef(follow)
   followRef.current = follow
   const markersRef = useRef<MapMarker[]>(markers)
   markersRef.current = markers
+  const selectRef = useRef(onSelectRoute)
+  selectRef.current = onSelectRoute
   const [failed, setFailed] = useState(false)
   const instanceId = useId()
 
@@ -513,8 +886,83 @@ function GoogleMapView({
 
     return () => {
       cancelled = true
+      cancelEaseRef.current?.()
+      cancelEaseRef.current = null
+      currentPinRef.current?.setMap(null)
+      currentPinRef.current = null
+      currentAtRef.current = null
     }
   }, [instanceId])
+
+  // ---- Live position -----------------------------------------------------
+
+  useEffect(() => {
+    const map = mapRef.current
+    const g = (window as any).google
+    if (!map || !g) return
+
+    const current = markers.find((marker) => marker.kind === "current")
+
+    if (!current) {
+      cancelEaseRef.current?.()
+      cancelEaseRef.current = null
+      currentPinRef.current?.setMap(null)
+      currentPinRef.current = null
+      currentAtRef.current = null
+      return
+    }
+
+    const target = { lat: current.lat, lng: current.lng }
+    const known = heading != null && !Number.isNaN(heading)
+
+    // Google's own arrow symbol takes a rotation, so the bearing is drawn by
+    // the map rather than by CSS. Without a course it falls back to a plain
+    // circle — an arrow pointing north on a device that reports no heading
+    // would be a fabrication.
+    const icon = known
+      ? {
+          path: g.maps.SymbolPath.FORWARD_CLOSED_ARROW,
+          scale: 5.5,
+          rotation: heading as number,
+          fillColor: MARKER_STYLE.current.color,
+          fillOpacity: 1,
+          strokeColor: "#ffffff",
+          strokeWeight: 2,
+        }
+      : {
+          path: g.maps.SymbolPath.CIRCLE,
+          scale: 8,
+          fillColor: MARKER_STYLE.current.color,
+          fillOpacity: 1,
+          strokeColor: "#ffffff",
+          strokeWeight: 2,
+        }
+
+    if (!currentPinRef.current) {
+      currentPinRef.current = new g.maps.Marker({
+        position: target,
+        map,
+        title: current.label,
+        zIndex: 1200,
+        clickable: false,
+        icon,
+      })
+      currentAtRef.current = target
+      return
+    }
+
+    currentPinRef.current.setIcon(icon)
+
+    const from = currentAtRef.current ?? target
+    const pin = currentPinRef.current
+
+    cancelEaseRef.current?.()
+    cancelEaseRef.current = easeMarker(from, target, (point) => {
+      pin.setPosition(point)
+    })
+
+    currentAtRef.current = target
+  }, [markers, heading])
 
   useEffect(() => {
     const map = mapRef.current
@@ -524,7 +972,51 @@ function GoogleMapView({
     for (const overlay of overlaysRef.current) overlay.setMap(null)
     overlaysRef.current = []
 
-    for (const encoded of alternatePolylines) {
+    // Multi-route mode: unselected first, so the selected line lands on top.
+    const layers = routeLayers ?? []
+    const multi = layers.length > 0
+
+    if (multi) {
+      const ordered = [
+        ...layers.filter((r) => !r.selected),
+        ...layers.filter((r) => r.selected),
+      ]
+
+      for (const entry of ordered) {
+        const routePath = decodePolyline(entry.polyline)
+        if (routePath.length < 2) continue
+
+        overlaysRef.current.push(
+          new g.maps.Polyline({
+            path: routePath,
+            map,
+            strokeColor: "#0b1026",
+            strokeOpacity: entry.selected ? 0.7 : 0.4,
+            strokeWeight: entry.selected ? 12 : 8,
+            clickable: false,
+            zIndex: entry.selected ? 8 : 2,
+          }),
+        )
+
+        const line = new g.maps.Polyline({
+          path: routePath,
+          map,
+          strokeColor: entry.color,
+          strokeOpacity: entry.selected ? 1 : 0.55,
+          strokeWeight: entry.selected ? 7 : 4,
+          clickable: !!selectRef.current,
+          zIndex: entry.selected ? 9 : 3,
+        })
+
+        if (selectRef.current) {
+          line.addListener("click", () => selectRef.current?.(entry.id))
+        }
+
+        overlaysRef.current.push(line)
+      }
+    }
+
+    for (const encoded of multi ? [] : alternatePolylines) {
       const path = decodePolyline(encoded)
       if (path.length < 2) continue
       overlaysRef.current.push(
@@ -538,9 +1030,13 @@ function GoogleMapView({
       )
     }
 
-    const path = polyline ? decodePolyline(polyline) : fallbackPath(markers)
+    const path = multi
+      ? decodePolyline(layers.find((r) => r.selected)?.polyline ?? layers[0].polyline)
+      : polyline
+        ? decodePolyline(polyline)
+        : fallbackPath(markers)
 
-    if (path.length >= 2) {
+    if (!multi && path.length >= 2) {
       overlaysRef.current.push(
         new g.maps.Polyline({
           path,
@@ -561,16 +1057,24 @@ function GoogleMapView({
 
     const info = new g.maps.InfoWindow()
 
+    // The live position is owned by the effect above and is deliberately not
+    // rebuilt here — see the Leaflet engine for why.
     for (const marker of markers) {
-      const style = MARKER_STYLE[marker.kind]
+      if (marker.kind === "current") continue
+
+      const style = markerStyle(marker)
       const primary = marker.kind === "start" || marker.kind === "destination"
-      const scale = primary ? 9 : marker.kind === "current" ? 8 : 6
+      const count = marker.count ?? 1
+      const clustered = count > 1
+      // Google sizes symbols by radius in pixels, so the cluster diameters used
+      // by the Leaflet engine are halved here to match.
+      const scale = clustered ? clusterSize(count) / 2 : primary ? 9 : 6
 
       const pin = new g.maps.Marker({
         position: { lat: marker.lat, lng: marker.lng },
         map,
         title: marker.label,
-        zIndex: marker.kind === "current" ? 1000 : primary ? 500 : 1,
+        zIndex: clustered ? 600 : primary ? 500 : 1,
         icon: {
           path: g.maps.SymbolPath.CIRCLE,
           scale,
@@ -579,9 +1083,24 @@ function GoogleMapView({
           strokeColor: "#ffffff",
           strokeWeight: 2,
         },
+        label: clustered
+          ? {
+              text: count > 99 ? "99+" : String(count),
+              color: "#0b1026",
+              fontSize: count >= 10 ? "13px" : "11px",
+              fontWeight: "700",
+            }
+          : undefined,
       })
 
+      // Same rule as the Leaflet engine: an explicit handler replaces the
+      // info window so the caller can render its own detail panel.
       pin.addListener("click", () => {
+        if (marker.onClick) {
+          marker.onClick()
+          return
+        }
+
         info.setContent(
           `<div style="color:#0b1026"><strong>${escapeHtml(marker.label)}</strong>${
             marker.sub ? `<br/>${escapeHtml(marker.sub)}` : ""
@@ -602,12 +1121,17 @@ function GoogleMapView({
 
     // Same framing rule as the Leaflet engine: fit once per route, then follow
     // or leave the view to the user.
-    const fitKey = `${polyline ?? ""}|${focus.length}`
+    const fitKey = multi
+      ? `multi|${layers.map((r) => r.id).join("-")}|${focus.length}`
+      : `${polyline ?? ""}|${focus.length}`
     const current = markers.find((m) => m.kind === "current")
 
     if (followRef.current && current) {
-      map.setCenter({ lat: current.lat, lng: current.lng })
-      map.setZoom(Math.max(map.getZoom() ?? 0, 16))
+      // panTo animates; setCenter jumps. Zoom is only forced the first time
+      // follow mode engages, so the camera does not re-snap on every fix.
+      const zoom = map.getZoom() ?? 0
+      if (zoom < 16) map.setZoom(16)
+      map.panTo({ lat: current.lat, lng: current.lng })
       fittedKeyRef.current = fitKey
     } else if (fittedKeyRef.current !== fitKey) {
       if (focus.length === 1) {
@@ -620,7 +1144,7 @@ function GoogleMapView({
       }
       fittedKeyRef.current = fitKey
     }
-  }, [markers, polyline, alternatePolylines, emergency, follow])
+  }, [markers, polyline, alternatePolylines, routeLayers, emergency, follow])
 
   // A key that is present but rejected still has to render a usable map.
   if (failed) {
@@ -629,8 +1153,15 @@ function GoogleMapView({
         markers={markers}
         polyline={polyline}
         alternatePolylines={alternatePolylines}
+        routeLayers={routeLayers}
+        onSelectRoute={onSelectRoute}
         emergency={emergency}
         className={className}
+        follow={follow}
+        controlsRef={controlsRef}
+        onUserInteract={onUserInteract}
+        hideDefaultZoom={hideDefaultZoom}
+        heading={heading}
       />
     )
   }
@@ -652,6 +1183,7 @@ export function MapLegend({ kinds }: { kinds: MapMarker["kind"][] }) {
     hospital: "Hospital",
     petrol: "Petrol",
     metro: "Metro",
+    incident: "Incident",
   }
 
   return (

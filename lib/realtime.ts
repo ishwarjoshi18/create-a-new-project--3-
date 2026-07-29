@@ -36,6 +36,14 @@ export const RT = {
   GUARDIAN_ACKNOWLEDGED: "guardian:acknowledged",
   PRESENCE: "presence",
   ALERT: "alert",
+  // A notification row was persisted by the backend. Carries the saved
+  // document, so an open inbox updates without waiting for a refetch. The
+  // payload names its recipient because the room holds the traveller and every
+  // guardian.
+  NOTIFICATION: "notification:new",
+  // A journey timeline row was appended. Both the traveller and their
+  // guardians watch the same timeline, so one event serves both.
+  TIMELINE_EVENT: "timeline:event",
   READY: "realtime:ready",
 } as const
 

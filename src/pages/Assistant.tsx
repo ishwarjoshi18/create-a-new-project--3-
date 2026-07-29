@@ -4,6 +4,7 @@ import { Bot, Send, Sparkles, ShieldCheck, User } from "lucide-react"
 import { AppPage } from "@/components/sheild/app-page"
 import { api, toErrorMessage } from "@/lib/api"
 import { isAuthenticated } from "@/lib/auth"
+import { useTranslation } from "@/src/i18n/useTranslation"
 
 type Message = {
   id: string
@@ -13,26 +14,30 @@ type Message = {
   isError?: boolean
 }
 
-const SUGGESTIONS = [
-  "I feel unsafe walking alone",
-  "What should I do during an emergency?",
-  "How do I share my live location?",
-  "Tips for traveling at night",
-]
-
 export default function AssistantPage() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const [checked, setChecked] = useState(false)
+  // The intro message is seeded from the active language at mount. It is not
+  // re-translated after a mid-conversation language switch — rewriting a chat
+  // history the user has already read would be more confusing than leaving it.
   const [messages, setMessages] = useState<Message[]>([
     {
       id: "intro",
       role: "assistant",
-      text: "Hi! I'm your SHEild safety assistant. Ask me anything about staying safe, emergencies, or using the app.",
+      text: t("assistant.intro"),
     },
   ])
   const [input, setInput] = useState("")
   const [typing, setTyping] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  const suggestions = [
+    t("assistant.suggestion1"),
+    t("assistant.suggestion2"),
+    t("assistant.suggestion3"),
+    t("assistant.suggestion4"),
+  ]
 
   useEffect(() => {
     if (!isAuthenticated()) {
@@ -75,7 +80,7 @@ export default function AssistantPage() {
         {
           id: `a-${Date.now()}`,
           role: "assistant",
-          text: `${toErrorMessage(err)} In the meantime: if you're in immediate danger, contact your local emergency services, and use the SOS screen to alert your guardians.`,
+          text: t("assistant.offlineFallback", { message: toErrorMessage(err) }),
           isError: true,
         },
       ])
@@ -99,8 +104,8 @@ export default function AssistantPage() {
 
   return (
     <AppPage
-      title="AI Safety Assistant"
-      subtitle="Ask safety questions and get instant guidance, anytime."
+      title={t("assistant.title")}
+      subtitle={t("assistant.subtitle")}
       icon={<Bot className="size-6 text-secondary" />}
     >
       <div className="flex flex-col rounded-2xl glass p-4 sm:p-6">
@@ -156,7 +161,7 @@ export default function AssistantPage() {
 
         {messages.length <= 1 && (
           <div className="mt-4 flex flex-wrap gap-2">
-            {SUGGESTIONS.map((s) => (
+            {suggestions.map((s) => (
               <button
                 key={s}
                 type="button"
@@ -174,13 +179,13 @@ export default function AssistantPage() {
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask a safety question…"
+            placeholder={t("assistant.placeholder")}
             className="w-full rounded-xl border border-border bg-input/40 px-4 py-3 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-secondary/60"
           />
           <button
             type="submit"
             disabled={!input.trim() || typing}
-            aria-label="Send message"
+            aria-label={t("assistant.sendMessage")}
             className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] text-primary-foreground shadow-[0_0_24px_-6px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-105 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send className="size-5" />
@@ -190,7 +195,7 @@ export default function AssistantPage() {
 
       <p className="mt-4 flex items-center justify-center gap-2 text-center text-xs text-muted-foreground">
         <ShieldCheck className="size-3.5 text-secondary" />
-        For immediate danger, always contact local emergency services.
+        {t("assistant.immediateDanger")}
       </p>
     </AppPage>
   )

@@ -3,9 +3,11 @@ import { Compass, ArrowLeft, ShieldCheck } from "lucide-react"
 
 import { Particles } from "@/components/sheild/particles"
 import { isAuthenticated } from "@/lib/auth"
+import { useTranslation } from "@/src/i18n/useTranslation"
 
 export default function NotFoundPage() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const home = isAuthenticated() ? "/dashboard" : "/"
 
   return (
@@ -31,11 +33,10 @@ export default function NotFoundPage() {
           404
         </p>
         <h1 className="mt-2 text-xl font-semibold tracking-tight">
-          This route doesn&apos;t exist
+          {t("notFound.title")}
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          The page you were looking for has moved or never existed. Your account
-          and journeys are unaffected.
+          {t("notFound.body")}
         </p>
 
         <div className="mt-6 flex flex-col gap-2.5">
@@ -44,7 +45,7 @@ export default function NotFoundPage() {
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3 text-sm font-semibold text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-transform hover:scale-[1.02]"
           >
             <ShieldCheck className="size-4" />
-            {isAuthenticated() ? "Back to dashboard" : "Back to SHEild"}
+            {isAuthenticated() ? t("notFound.backToDashboard") : t("notFound.backToSheild")}
           </Link>
           <button
             type="button"
@@ -52,7 +53,7 @@ export default function NotFoundPage() {
             className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-input/30 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-input/50"
           >
             <ArrowLeft className="size-4" />
-            Go back
+            {t("notFound.goBack")}
           </button>
         </div>
       </div>

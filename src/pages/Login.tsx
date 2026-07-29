@@ -6,10 +6,12 @@ import { RoleToggle } from "@/components/sheild/role-toggle"
 import { PhoneVerification } from "@/components/sheild/phone-verification-lazy"
 import { api, toErrorMessage } from "@/lib/api"
 import { saveSession } from "@/lib/auth"
+import { useTranslation } from "@/src/i18n/useTranslation"
 import type { User as SheildUser } from "@/lib/types"
 
 export default function LoginPage() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const [contact, setContact] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
@@ -32,12 +34,12 @@ export default function LoginPage() {
     const email = contact.trim().toLowerCase()
 
     if (!email.includes("@") || email.length < 5) {
-      setError("Please enter a valid email address.")
+      setError(t("auth.invalidEmail"))
       return
     }
     // Matches the backend's minimum so we fail fast instead of round-tripping.
     if (password.length < 8) {
-      setError("Password must be at least 8 characters.")
+      setError(t("auth.passwordMin8"))
       return
     }
 
@@ -61,12 +63,12 @@ export default function LoginPage() {
 
   if (pending) {
     return (
-      <AuthShell badge="Verify it's you">
+      <AuthShell badge={t("auth.verifyBadge")}>
         <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
           <PhoneVerification
             phone={pending.user.phone}
-            title="Two-step verification"
-            actionLabel="Verify & sign in"
+            title={t("auth.twoStepTitle")}
+            actionLabel={t("auth.verifySignIn")}
             onVerified={completeLogin}
             onBack={() => setPending(null)}
           />
@@ -76,25 +78,25 @@ export default function LoginPage() {
   }
 
   return (
-    <AuthShell badge="Welcome back to SHEild">
+    <AuthShell badge={t("auth.welcomeBackBadge")}>
       <div className="relative w-full max-w-md overflow-hidden rounded-[1.75rem] glass p-7 shadow-[0_20px_70px_-30px_rgba(168,85,247,0.7)] sm:p-9">
         <RoleToggle role="user" mode="login" />
 
         <h1 className="mt-6 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-          Log in to{" "}
+          {/* "SHEild" is the brand and stays untranslated in both languages. */}
+          {t("auth.loginTitlePrefix")}{" "}
           <span className="bg-[linear-gradient(120deg,#C084FC,#EC4899)] bg-clip-text text-transparent">
             SHEild
           </span>
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-          Enter your credentials and we&apos;ll send a one-time passcode to
-          confirm it&apos;s really you.
+          {t("auth.loginSubtitle")}
         </p>
 
         <form onSubmit={handleSubmit} className="mt-6 flex flex-col gap-4">
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted-foreground">
-              Email address
+              {t("auth.emailLabel")}
             </span>
             <span className="flex items-center gap-3 rounded-xl border border-input bg-white/[0.03] px-4 py-3 transition-colors focus-within:border-primary/60 focus-within:bg-primary/5">
               <Mail className="size-4 text-muted-foreground" />
@@ -111,7 +113,7 @@ export default function LoginPage() {
 
           <label className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-muted-foreground">
-              Password
+              {t("auth.passwordLabel")}
             </span>
             <span className="flex items-center gap-3 rounded-xl border border-input bg-white/[0.03] px-4 py-3 transition-colors focus-within:border-primary/60 focus-within:bg-primary/5">
               <Lock className="size-4 text-muted-foreground" />
@@ -119,14 +121,14 @@ export default function LoginPage() {
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
+                placeholder={t("auth.passwordPlaceholder")}
                 autoComplete="current-password"
                 className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-label={showPassword ? t("common.hidePassword") : t("common.showPassword")}
                 className="text-muted-foreground transition-colors hover:text-foreground"
               >
                 {showPassword ? (
@@ -141,14 +143,10 @@ export default function LoginPage() {
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={() =>
-                setNotice(
-                  "Password reset is coming soon. For now, contact support to recover your account.",
-                )
-              }
+              onClick={() => setNotice(t("auth.forgotNotice"))}
               className="text-xs font-medium text-secondary transition-colors hover:text-foreground"
             >
-              Forgot password?
+              {t("auth.forgotPassword")}
             </button>
           </div>
 
@@ -173,11 +171,11 @@ export default function LoginPage() {
             {loading ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Checking credentials
+                {t("auth.checkingCredentials")}
               </>
             ) : (
               <>
-                Login
+                {t("auth.login")}
                 <ArrowRight className="size-4 transition-transform duration-300 group-hover:translate-x-1" />
               </>
             )}
@@ -187,7 +185,7 @@ export default function LoginPage() {
         {/* Divider */}
         <div className="my-6 flex items-center gap-3">
           <span className="h-px flex-1 bg-border" />
-          <span className="text-xs text-muted-foreground">or</span>
+          <span className="text-xs text-muted-foreground">{t("auth.or")}</span>
           <span className="h-px flex-1 bg-border" />
         </div>
 
@@ -195,25 +193,23 @@ export default function LoginPage() {
             rather than silently doing nothing when clicked. */}
         <button
           type="button"
-          onClick={() =>
-            setNotice("Google sign-in is coming soon. Please use your email and password.")
-          }
+          onClick={() => setNotice(t("auth.googleNotice"))}
           className="inline-flex w-full items-center justify-center gap-3 rounded-full border border-input bg-white/[0.03] px-6 py-3 text-sm font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/5 hover:text-foreground"
         >
           <GoogleIcon className="size-4" />
-          Continue with Google
+          {t("auth.continueWithGoogle")}
           <span className="rounded-full bg-secondary/15 px-2 py-0.5 text-[0.6rem] font-semibold uppercase tracking-wide text-secondary">
-            Soon
+            {t("auth.soon")}
           </span>
         </button>
 
         <p className="mt-6 text-center text-sm text-muted-foreground">
-          New to SHEild?{" "}
+          {t("auth.newToSheild")}{" "}
           <Link
             to="/signup"
             className="font-medium text-secondary transition-colors hover:text-foreground"
           >
-            Create an account
+            {t("auth.createAccount")}
           </Link>
         </p>
       </div>

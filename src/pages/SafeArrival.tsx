@@ -11,6 +11,7 @@ import {
   Award,
   Brain,
   Lightbulb,
+  ClipboardList,
 } from "lucide-react"
 import { AppPage } from "@/components/sheild/app-page"
 import { CardSkeleton, ErrorState, PageLoader } from "@/components/sheild/states"
@@ -18,6 +19,7 @@ import { api } from "@/lib/api"
 import { saveUser } from "@/lib/auth"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import { formatDistance, formatDuration } from "@/lib/geo"
+import { useTranslation } from "@/src/i18n/useTranslation"
 import type { AiJourneySummary, Journey, User } from "@/lib/types"
 
 type ArrivalData = {
@@ -28,6 +30,7 @@ type ArrivalData = {
 
 export default function SafeArrivalPage() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const { user: cachedUser, ready } = useRequireAuth()
 
   const { data, loading, error, reload } = useAsync<ArrivalData>(async () => {
@@ -54,13 +57,14 @@ export default function SafeArrivalPage() {
 
   const journey = data?.journey
   const user = data?.user ?? cachedUser
-  const destination = journey?.destination?.address || "your destination"
+  const destination =
+    journey?.destination?.address || t("safeArrival.destinationFallback")
   const guardianCount = journey?.guardianIds?.length ?? 0
 
   return (
     <AppPage
-      title="Safe Arrival"
-      subtitle="Your journey is complete and your guardians know you're safe."
+      title={t("safeArrival.title")}
+      subtitle={t("safeArrival.subtitle")}
       icon={<CheckCircle2 className="size-6 text-secondary" />}
     >
       <div className="animate-pop-in space-y-4">
@@ -70,11 +74,10 @@ export default function SafeArrivalPage() {
             <CheckCircle2 className="size-10 text-secondary" />
           </span>
           <h2 className="mt-6 text-2xl font-semibold tracking-tight">
-            Journey Completed
+            {t("safeArrival.journeyCompleted")}
           </h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            You&apos;ve safely reached{" "}
-            <span className="font-medium text-foreground">{destination}</span>.
+            {t("safeArrival.reachedDestination", { destination })}
           </p>
         </div>
 
@@ -90,17 +93,17 @@ export default function SafeArrivalPage() {
                 <RewardTile
                   icon={<ShieldCheck className="size-4 text-secondary" />}
                   value={String(user.trustScore ?? 0)}
-                  label="Trust score"
+                  label={t("safeArrival.trustScore")}
                 />
                 <RewardTile
                   icon={<Flame className="size-4 text-secondary" />}
                   value={String(user.safetyStreak ?? 0)}
-                  label="Safe streak"
+                  label={t("safeArrival.safeStreak")}
                 />
                 <RewardTile
                   icon={<Award className="size-4 text-secondary" />}
-                  value={user.safetyLevel ?? "Beginner"}
-                  label="Safety level"
+                  value={user.safetyLevel ?? t("safeArrival.levelBeginner")}
+                  label={t("safeArrival.safetyLevel")}
                 />
               </div>
             )}
@@ -110,7 +113,7 @@ export default function SafeArrivalPage() {
               <div className="rounded-2xl glass p-6">
                 <span className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                   <Brain className="size-4 text-secondary" />
-                  Journey summary
+                  {t("safeArrival.journeySummary")}
                 </span>
 
                 <p className="mt-3 text-pretty font-medium tracking-tight">
@@ -118,11 +121,11 @@ export default function SafeArrivalPage() {
                 </p>
 
                 <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
-                  <SummaryStat label="Distance" value={data.summary.distance} />
-                  <SummaryStat label="Duration" value={data.summary.duration} />
-                  <SummaryStat label="Risk" value={data.summary.risk} />
+                  <SummaryStat label={t("journeyLabels.distance")} value={data.summary.distance} />
+                  <SummaryStat label={t("journeyLabels.duration")} value={data.summary.duration} />
+                  <SummaryStat label={t("journeyLabels.risk")} value={data.summary.risk} />
                   <SummaryStat
-                    label="Travel mode"
+                    label={t("journeyLabels.travelMode")}
                     value={data.summary.travelMode || "—"}
                   />
                 </div>
@@ -130,7 +133,7 @@ export default function SafeArrivalPage() {
                 {data.summary.good.length > 0 && (
                   <section className="mt-5">
                     <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                      What went well
+                      {t("safeArrival.whatWentWell")}
                     </h3>
                     <ul className="mt-2 space-y-1.5">
                       {data.summary.good.map((g) => (
@@ -147,7 +150,7 @@ export default function SafeArrivalPage() {
                   <section className="mt-5 rounded-xl border border-secondary/30 bg-secondary/5 p-4">
                     <h3 className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-secondary">
                       <Lightbulb className="size-3.5" />
-                      Suggestions
+                      {t("safeArrival.suggestions")}
                     </h3>
                     <ul className="mt-2.5 space-y-1.5">
                       {data.summary.suggestions.map((s) => (
@@ -165,25 +168,45 @@ export default function SafeArrivalPage() {
             <div className="space-y-3">
               <Confirmation
                 icon={<MapPin className="size-4 text-secondary" />}
-                title="Arrival confirmed"
+                title={t("safeArrival.arrivalConfirmed")}
                 desc={
                   journey
-                    ? `Trip of ${formatDistance(journey.distanceMeters)} completed in ${formatDuration(journey.durationSeconds)}.`
-                    : "Your live location was verified at the destination."
+                    ? t("safeArrival.tripCompleted", {
+                        distance: formatDistance(journey.distanceMeters),
+                        duration: formatDuration(journey.durationSeconds),
+                      })
+                    : t("safeArrival.liveLocationVerified")
                 }
               />
               <Confirmation
                 icon={<Users className="size-4 text-secondary" />}
-                title={`${guardianCount} guardian${guardianCount === 1 ? "" : "s"} notified`}
-                desc="Your guardian circle received a safe-arrival alert."
+                title={
+                  guardianCount === 1
+                    ? t("safeArrival.guardianNotified", { count: guardianCount })
+                    : t("safeArrival.guardiansNotified", { count: guardianCount })
+                }
+                desc={t("safeArrival.guardianAlertReceived")}
               />
               <Confirmation
                 icon={<BellRing className="size-4 text-secondary" />}
-                title="Tracking stopped"
-                desc="Location sharing for this journey has ended."
+                title={t("safeArrival.trackingStopped")}
+                desc={t("safeArrival.trackingStoppedDesc")}
               />
             </div>
           </>
+        )}
+
+        {/* The full debrief: statistics, timeline, insights and the printable
+            report. Only offered once the journey it belongs to is known. */}
+        {journey && (
+          <button
+            type="button"
+            onClick={() => navigate(`/journey/${journey._id}/summary`)}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-secondary/40 bg-secondary/10 px-5 py-3 text-sm font-medium text-secondary transition-colors hover:bg-secondary/20"
+          >
+            <ClipboardList className="size-4" />
+            {t("safeArrival.viewFullSummary")}
+          </button>
         )}
 
         <div className="flex flex-col gap-3 sm:flex-row">
@@ -193,7 +216,7 @@ export default function SafeArrivalPage() {
             className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-secondary/40 bg-secondary/5 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary/15"
           >
             <Home className="size-4 text-secondary" />
-            Back to Dashboard
+            {t("common.backToDashboard")}
           </button>
           <button
             type="button"
@@ -201,7 +224,7 @@ export default function SafeArrivalPage() {
             className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3 text-sm font-medium text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-transform duration-300 hover:scale-[1.02]"
           >
             <Navigation className="size-4" />
-            Start New Journey
+            {t("safeArrival.startNewJourney")}
           </button>
         </div>
       </div>

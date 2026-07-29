@@ -4,7 +4,7 @@
 // navigation surface: it reads the current route to mark the active item and
 // owns the log-out action so individual pages no longer repeat it.
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Link, useLocation, useNavigate } from "react-router-dom"
 import {
   ShieldCheck,
@@ -20,70 +20,90 @@ import {
   Menu,
   X,
   SlidersHorizontal,
+  Bell,
+  ShieldAlert,
+  Gavel,
 } from "lucide-react"
 
 import { NotificationInbox } from "@/components/sheild/notification-inbox"
+import { api } from "@/lib/api"
 import { getUser } from "@/lib/auth"
 import { secureLogout } from "@/lib/session"
 import { cn } from "@/lib/utils"
+import { useTranslation } from "@/src/i18n/useTranslation"
 
+// Labels are stored as translation keys rather than finished strings, so the
+// rail re-labels itself the instant the language changes — the structure is
+// static, only the resolved text moves.
 type NavItem = {
-  label: string
+  labelKey: string
   href: string
   icon: React.ReactNode
 }
 
 type NavGroup = {
-  label: string
+  labelKey: string
   items: NavItem[]
 }
 
 const GROUPS: NavGroup[] = [
   {
-    label: "Overview",
+    labelKey: "nav.groupOverview",
     items: [
       {
-        label: "Dashboard",
+        labelKey: "nav.dashboard",
         href: "/dashboard",
         icon: <LayoutDashboard className="size-[1.15rem]" />,
       },
       {
-        label: "Start Journey",
+        labelKey: "nav.startJourney",
         href: "/start-journey",
         icon: <Navigation className="size-[1.15rem]" />,
       },
       {
-        label: "Live Tracking",
+        labelKey: "nav.liveTracking",
         href: "/live-tracking",
         icon: <Radar className="size-[1.15rem]" />,
       },
     ],
   },
   {
-    label: "Protection",
+    labelKey: "nav.groupProtection",
     items: [
       {
-        label: "Guardian Circle",
+        labelKey: "nav.guardianCircle",
         href: "/guardian",
         icon: <Users className="size-[1.15rem]" />,
+      },
+      {
+        // The durable, server-backed feed. Distinct from the bell above, which
+        // shows this session's live alerts.
+        labelKey: "nav.notifications",
+        href: "/notifications",
+        icon: <Bell className="size-[1.15rem]" />,
+      },
+      {
+        labelKey: "nav.communityMap",
+        href: "/community-map",
+        icon: <ShieldAlert className="size-[1.15rem]" />,
       },
     ],
   },
   {
-    label: "Insights",
+    labelKey: "nav.groupInsights",
     items: [
       {
-        label: "Journey History",
+        labelKey: "nav.journeyHistory",
         href: "/history",
         icon: <History className="size-[1.15rem]" />,
       },
       {
-        label: "Analytics",
+        labelKey: "nav.analytics",
         href: "/analytics",
         icon: <BarChart3 className="size-[1.15rem]" />,
       },
       {
-        label: "Settings",
+        labelKey: "nav.settings",
         href: "/settings",
         icon: <SlidersHorizontal className="size-[1.15rem]" />,
       },
@@ -91,11 +111,58 @@ const GROUPS: NavGroup[] = [
   },
 ]
 
+// Shown only to accounts holding moderation privilege.
+//
+// This is presentation, NOT a security control — every /api/admin/* endpoint
+// re-checks privilege against the database on each request, so a user who
+// navigates to /admin directly gets a "no access" state rather than a
+// dashboard. Hiding the link just avoids offering a door that will not open.
+const ADMIN_ITEM: NavItem = {
+  labelKey: "nav.moderation",
+  href: "/admin",
+  icon: <Gavel className="size-[1.15rem]" />,
+}
+
 export const SIDEBAR_WIDTH_CLASS = "lg:pl-[17.5rem]"
 
 export function Sidebar() {
   const [open, setOpen] = useState(false)
   const location = useLocation()
+  const { t } = useTranslation()
+
+  // Whether to show the moderation link. Probed once per mount against
+  // /api/admin/meta, which 403s for a non-admin. A failure simply hides the
+  // link — the endpoints behind it enforce access regardless.
+  const [isAdmin, setIsAdmin] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+
+    api
+      .getAdminMeta()
+      .then(() => {
+        if (!cancelled) setIsAdmin(true)
+      })
+      .catch(() => {
+        if (!cancelled) setIsAdmin(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const groups = useMemo(
+    () =>
+      isAdmin
+        ? GROUPS.map((group) =>
+            group.labelKey === "nav.groupInsights"
+              ? { ...group, items: [...group.items, ADMIN_ITEM] }
+              : group,
+          )
+        : GROUPS,
+    [isAdmin],
+  )
 
   // Any navigation closes the mobile drawer.
   useEffect(() => {
@@ -126,7 +193,7 @@ export function Sidebar() {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        aria-label="Open navigation"
+        aria-label={t("nav.openNav")}
         className="fixed left-4 top-4 z-40 flex size-11 items-center justify-center rounded-2xl glass text-foreground shadow-[0_8px_30px_-12px_rgba(168,85,247,0.9)] transition-transform active:scale-95 lg:hidden"
       >
         <Menu className="size-5" />
@@ -142,7 +209,7 @@ export function Sidebar() {
       {open && (
         <button
           type="button"
-          aria-label="Close navigation"
+          aria-label={t("nav.closeNav")}
           onClick={() => setOpen(false)}
           className="fixed inset-0 z-40 bg-background/70 backdrop-blur-sm lg:hidden"
         />
@@ -164,10 +231,10 @@ export function Sidebar() {
         <SidebarHeader onClose={() => setOpen(false)} />
 
         <nav className="relative flex-1 overflow-y-auto px-4 pb-4">
-          {GROUPS.map((group) => (
-            <div key={group.label} className="mt-6 first:mt-2">
+          {groups.map((group) => (
+            <div key={group.labelKey} className="mt-6 first:mt-2">
               <p className="px-3 pb-2 text-[0.65rem] font-semibold uppercase tracking-[0.18em] text-muted-foreground/70">
-                {group.label}
+                {t(group.labelKey)}
               </p>
               <ul className="space-y-1">
                 {group.items.map((item) => (
@@ -192,6 +259,7 @@ export function Sidebar() {
 }
 
 function SidebarHeader({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation()
   return (
     <div className="relative flex items-center justify-between px-5 pb-2 pt-6">
       <Link to="/dashboard" className="flex items-center gap-2.5">
@@ -208,7 +276,7 @@ function SidebarHeader({ onClose }: { onClose: () => void }) {
       <button
         type="button"
         onClick={onClose}
-        aria-label="Close navigation"
+        aria-label={t("nav.closeNav")}
         className="flex size-9 items-center justify-center rounded-xl border border-border text-muted-foreground transition-colors hover:bg-input/40 hover:text-foreground lg:hidden"
       >
         <X className="size-4" />
@@ -218,6 +286,7 @@ function SidebarHeader({ onClose }: { onClose: () => void }) {
 }
 
 function SidebarLink({ item, active }: { item: NavItem; active: boolean }) {
+  const { t } = useTranslation()
   return (
     <Link
       to={item.href}
@@ -247,12 +316,13 @@ function SidebarLink({ item, active }: { item: NavItem; active: boolean }) {
       >
         {item.icon}
       </span>
-      {item.label}
+      {t(item.labelKey)}
     </Link>
   )
 }
 
 function EmergencyButton() {
+  const { t } = useTranslation()
   return (
     <Link
       to="/sos"
@@ -267,10 +337,10 @@ function EmergencyButton() {
       </span>
       <span className="min-w-0">
         <span className="block text-sm font-semibold text-rose-100">
-          Emergency SOS
+          {t("nav.emergencySOS")}
         </span>
         <span className="block text-[0.7rem] text-rose-200/60">
-          Alert every guardian
+          {t("nav.alertGuardians")}
         </span>
       </span>
     </Link>
@@ -279,10 +349,11 @@ function EmergencyButton() {
 
 function SidebarFooter() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const [loggingOut, setLoggingOut] = useState(false)
   const user = getUser()
 
-  const name = user?.fullName ?? "SHEild user"
+  const name = user?.fullName ?? t("nav.defaultUser")
   const initials = name
     .split(" ")
     .filter(Boolean)
@@ -313,7 +384,7 @@ function SidebarFooter() {
           </span>
           <span className="flex items-center gap-1 text-[0.7rem] text-muted-foreground">
             <UserCog className="size-3" />
-            View profile
+            {t("common.viewProfile")}
           </span>
         </span>
       </Link>
@@ -329,7 +400,7 @@ function SidebarFooter() {
         ) : (
           <LogOut className="size-[1.15rem]" />
         )}
-        {loggingOut ? "Signing out…" : "Log out"}
+        {loggingOut ? t("common.loggingOut") : t("common.logout")}
       </button>
     </div>
   )

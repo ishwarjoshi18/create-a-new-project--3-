@@ -19,12 +19,28 @@ import {
   CloudSun,
   Sparkles,
   ArrowLeft,
+  Info,
 } from "lucide-react"
 import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import { ErrorState, PageLoader } from "@/components/sheild/states"
 import { AiRiskCard } from "@/components/sheild/ai-risk-card"
 import { AddressInput } from "@/components/sheild/address-input"
-import { MapView, MapLegend, pointMarker } from "@/components/sheild/map-view"
+import {
+  MapView,
+  MapLegend,
+  pointMarker,
+  type RouteLayer,
+} from "@/components/sheild/map-view"
+import {
+  RouteCardRail,
+  RouteComparisonSheet,
+  RoutePreview,
+} from "@/components/sheild/route-selection"
+import {
+  ROUTE_KIND_LABEL,
+  rememberRouteChoice,
+  scoreRoutes,
+} from "@/lib/route-intel"
 import { RiskBadge, riskTone } from "@/components/sheild/journey-panels"
 import { AiCard } from "@/components/sheild/ai-card"
 import { useToast } from "@/components/sheild/toast"
@@ -36,9 +52,18 @@ import {
   getCurrentLocation,
   resolveLocation,
 } from "@/lib/geo"
-import type { JourneyRiskAnalysis, LocationPoint, TravelMode } from "@/lib/types"
+import type {
+  Journey,
+  JourneyRiskAnalysis,
+  LocationPoint,
+  TravelMode,
+} from "@/lib/types"
 
-type Stage = "form" | "analyzing" | "analyzed"
+// "routes" is the Google-Maps-style selection step. It can only run once a
+// journey exists: alternativeRoutes come from POST /api/journey/start, which
+// is the single endpoint that returns them — /api/ai/journey-risk analyses a
+// straight line and returns no geometry at all.
+type Stage = "form" | "analyzing" | "analyzed" | "finding" | "routes"
 
 const TRAVEL_MODE_OPTIONS: { mode: TravelMode; icon: React.ReactNode }[] = [
   { mode: "Walk", icon: <Footprints className="size-4" /> },
@@ -65,6 +90,9 @@ export default function JourneyPage() {
     end: LocationPoint
   } | null>(null)
   const [starting, setStarting] = useState(false)
+  const [journey, setJourney] = useState<Journey | null>(null)
+  const [selectedRoute, setSelectedRoute] = useState(0)
+  const [comparing, setComparing] = useState(false)
   const [error, setError] = useState("")
   const [locating, setLocating] = useState(false)
   const [statusText, setStatusText] = useState("")
@@ -153,41 +181,104 @@ export default function JourneyPage() {
     }
   }
 
-  // Only now is the journey actually created.
-  async function startJourney() {
+  // Creates the journey and moves to route selection.
+  //
+  // The journey genuinely starts here, because POST /api/journey/start is the
+  // only endpoint that returns route geometry — there is no "preview routes"
+  // call to make first. The button and the banner on the next step both say so
+  // rather than implying the user is still just browsing.
+  async function findRoutes() {
     if (!user || !resolved) return
 
-    setStarting(true)
+    setStage("finding")
     setError("")
 
     try {
-      await api.startJourney({
+      const { journey: created } = await api.startJourney({
         sheildId: user.sheildId,
         startLocation: resolved.start,
         destination: resolved.end,
         travelMode,
       })
+
+      setJourney(created)
+      setSelectedRoute(created.recommendedRoute ?? 0)
+      setStage("routes")
       toast.success("Journey started — your guardians are watching over you")
-      navigate("/live-tracking")
     } catch (err) {
+      // Someone already has a journey running (another tab, or a previous
+      // session). Recover into route selection for THAT journey rather than
+      // dead-ending on an error.
       if (err instanceof ApiError && /already has an active/i.test(err.message)) {
+        try {
+          const { journey: active } = await api.getCurrentJourney(user.sheildId)
+          if (active) {
+            setJourney(active)
+            setSelectedRoute(active.recommendedRoute ?? 0)
+            setStage("routes")
+            return
+          }
+        } catch {
+          /* fall through to live tracking */
+        }
         navigate("/live-tracking")
         return
       }
+
       setError(toErrorMessage(err))
-      setStarting(false)
+      setStage("analyzed")
     }
+  }
+
+  // Commits the chosen route and hands over to live tracking.
+  function startWithSelectedRoute() {
+    if (!journey) return
+    setStarting(true)
+    // The schema has no "route the user picked" field, so the choice travels
+    // to the tracking screen through the browser rather than through a
+    // backend change.
+    rememberRouteChoice(journey._id, selectedRoute)
+    navigate("/live-tracking")
   }
 
   // Hoisted above the early return so hook order stays stable.
   const markers = useMemo(
     () =>
       [
-        pointMarker(resolved?.start, "start", "Start"),
-        pointMarker(resolved?.end, "destination", "Destination"),
+        pointMarker(journey?.startLocation ?? resolved?.start, "start", "Start"),
+        pointMarker(
+          journey?.destination ?? resolved?.end,
+          "destination",
+          "Destination",
+        ),
       ].filter(Boolean) as NonNullable<ReturnType<typeof pointMarker>>[],
-    [resolved],
+    [resolved, journey],
   )
+
+  // Scored once per journey, not per render: decoding four polylines and
+  // testing every nearby place against each is the expensive part of this
+  // screen, and selecting a card must not redo it.
+  const scoredRoutes = useMemo(() => scoreRoutes(journey), [journey])
+
+  // Only the `selected` flag changes when a card is tapped, so the map's
+  // shallow compare sees a new array but the same geometry — the redraw is a
+  // restyle, not a re-decode.
+  const routeLayers: RouteLayer[] = useMemo(
+    () =>
+      scoredRoutes
+        .filter((r) => r.route.polyline)
+        .map((r) => ({
+          id: String(r.index),
+          polyline: r.route.polyline,
+          color: r.color,
+          selected: r.index === selectedRoute,
+          label: `via ${r.name} · ${r.etaText}`,
+        })),
+    [scoredRoutes, selectedRoute],
+  )
+
+  const activeRoute =
+    scoredRoutes.find((r) => r.index === selectedRoute) ?? scoredRoutes[0] ?? null
 
   if (!ready) return <PageLoader />
 
@@ -222,22 +313,55 @@ export default function JourneyPage() {
 
           <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
             {/* Map */}
-            <div className="order-1 overflow-hidden rounded-2xl glass">
+            <div className="order-1 isolate min-w-0 overflow-hidden rounded-2xl glass">
               <div className="h-[38vh] min-h-[280px] w-full sm:h-[45vh] lg:h-[calc(100vh-13rem)]">
-                <MapView markers={markers} className="h-full w-full" />
+                <MapView
+                  markers={markers}
+                  routeLayers={routeLayers.length ? routeLayers : undefined}
+                  onSelectRoute={(id) => setSelectedRoute(Number(id))}
+                  className="h-full w-full"
+                />
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 px-4 py-2.5">
                 <MapLegend kinds={["start", "destination"]} />
-                <span className="text-[0.7rem] text-muted-foreground">
-                  {markers.length === 2
-                    ? "Straight-line preview · full route appears once you start"
-                    : "Enter a destination to preview the route"}
-                </span>
+
+                {stage === "routes" && scoredRoutes.length > 0 ? (
+                  /* Colour key, so a line on the map and a card below it are
+                     unmistakably the same route. */
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {scoredRoutes.map((route) => (
+                      <button
+                        key={route.index}
+                        type="button"
+                        onClick={() => setSelectedRoute(route.index)}
+                        aria-pressed={route.index === selectedRoute}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[0.68rem] transition-colors ${
+                          route.index === selectedRoute
+                            ? "bg-white/[0.08] text-foreground"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="size-2.5 rounded-full"
+                          style={{ background: route.color }}
+                        />
+                        {ROUTE_KIND_LABEL[route.kind]}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-[0.7rem] text-muted-foreground">
+                    {markers.length === 2
+                      ? "Straight-line preview · full routes appear at the next step"
+                      : "Enter a destination to preview the route"}
+                  </span>
+                )}
               </div>
             </div>
 
             {/* Panel */}
-            <div className="order-2 space-y-4">
+            <div className="order-2 min-w-0 space-y-4">
               {(stage === "form" || stage === "analyzing") && (
                 <form onSubmit={analyzeRoute} className="rounded-2xl glass p-5">
                   {error && (
@@ -315,7 +439,7 @@ export default function JourneyPage() {
 
               {stage === "form" && <AiCard context="journey" />}
 
-              {stage === "analyzed" && analysis && resolved && (
+              {(stage === "analyzed" || stage === "finding") && analysis && resolved && (
                 <div className="animate-pop-in space-y-4">
                   {/* Route summary */}
                   <div className="rounded-2xl glass p-5">
@@ -388,22 +512,33 @@ export default function JourneyPage() {
 
                   <button
                     type="button"
-                    onClick={startJourney}
-                    disabled={starting}
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3.5 text-sm font-semibold text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-[1.02] disabled:cursor-not-allowed disabled:opacity-60"
+                    onClick={findRoutes}
+                    disabled={stage === "finding"}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3.5 text-sm font-semibold text-primary-foreground shadow-[0_0_24px_-4px_rgba(168,85,247,0.8)] transition-all duration-300 hover:scale-[1.02] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {starting ? (
+                    {stage === "finding" ? (
                       <>
                         <span className="size-4 animate-spin rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground" />
-                        Starting journey…
+                        Finding safe routes…
                       </>
                     ) : (
                       <>
-                        Start journey
+                        <RouteIcon className="size-4" />
+                        Start journey &amp; choose route
                         <ArrowRight className="size-4" />
                       </>
                     )}
                   </button>
+
+                  {/* Said plainly, because pressing the button above really
+                      does start the journey — route geometry is only returned
+                      by the endpoint that creates one. */}
+                  <p className="flex items-start gap-1.5 text-[0.68rem] leading-relaxed text-muted-foreground">
+                    <Info className="mt-0.5 size-3 shrink-0 text-secondary" />
+                    This starts your journey and alerts your guardians. You&apos;ll
+                    pick your route on the next step — SHEild can only fetch real
+                    routes once the journey exists.
+                  </p>
 
                   <button
                     type="button"
@@ -412,7 +547,7 @@ export default function JourneyPage() {
                       setAnalysis(null)
                       setError("")
                     }}
-                    disabled={starting}
+                    disabled={stage === "finding"}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-input/30 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-input/50 disabled:opacity-60"
                   >
                     <ArrowLeft className="size-4" />
@@ -420,10 +555,87 @@ export default function JourneyPage() {
                   </button>
                 </div>
               )}
+
+              {/* Route selection */}
+              {stage === "routes" && journey && (
+                <div className="animate-pop-in space-y-4">
+                  <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-500/35 bg-emerald-500/[0.08] p-3.5">
+                    <ShieldCheck className="mt-0.5 size-4 shrink-0 text-emerald-300" />
+                    <p className="text-xs leading-relaxed text-emerald-100/90">
+                      <span className="font-semibold">Journey started.</span> Your
+                      guardians are watching. Pick the route you&apos;ll actually
+                      take — it changes what they see on their map.
+                    </p>
+                  </div>
+
+                  {scoredRoutes.length === 0 ? (
+                    <div className="rounded-2xl glass p-5 text-sm text-muted-foreground">
+                      No route geometry came back for this journey — Maps may be
+                      unavailable. Live tracking still works with a straight-line
+                      preview.
+                    </div>
+                  ) : (
+                    <>
+                      <div>
+                        <h2 className="mb-2 flex items-center justify-between gap-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+                          <span>
+                            {scoredRoutes.length} route
+                            {scoredRoutes.length === 1 ? "" : "s"}
+                          </span>
+                          <span className="text-[0.65rem] normal-case tracking-normal">
+                            Swipe to compare
+                          </span>
+                        </h2>
+                        <RouteCardRail
+                          routes={scoredRoutes}
+                          selectedIndex={selectedRoute}
+                          analysis={analysis}
+                          onSelect={setSelectedRoute}
+                        />
+                      </div>
+
+                      <RoutePreview
+                        route={activeRoute}
+                        origin={journey.startLocation?.address ?? ""}
+                        destination={journey.destination?.address ?? ""}
+                        analysis={analysis}
+                        routeCount={scoredRoutes.length}
+                        onCompare={() => setComparing(true)}
+                        onStart={startWithSelectedRoute}
+                        onBack={() => setSelectedRoute(journey.recommendedRoute ?? 0)}
+                        starting={starting}
+                      />
+                    </>
+                  )}
+
+                  {error && <ErrorState message={error} />}
+
+                  {scoredRoutes.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => navigate("/live-tracking")}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[linear-gradient(120deg,#A855F7,#EC4899)] px-5 py-3.5 text-sm font-semibold text-primary-foreground transition-transform hover:scale-[1.02]"
+                    >
+                      Continue to live tracking
+                      <ArrowRight className="size-4" />
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
       </main>
+
+      {comparing && scoredRoutes.length > 1 && (
+        <RouteComparisonSheet
+          routes={scoredRoutes}
+          selectedIndex={selectedRoute}
+          analysis={analysis}
+          onSelect={setSelectedRoute}
+          onClose={() => setComparing(false)}
+        />
+      )}
     </div>
   )
 }

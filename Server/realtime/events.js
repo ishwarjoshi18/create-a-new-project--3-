@@ -28,6 +28,17 @@ const SERVER_EVENTS = {
     // rain, low battery...). Carries its own category and severity.
     ALERT: "alert",
 
+    // A notification row was persisted. Carries the saved document so an open
+    // client updates its inbox without waiting for the next poll. The payload
+    // names its recipient (audience + guardianId) because the room holds the
+    // traveller and every guardian, and a guardian's row is not everyone's.
+    NOTIFICATION: "notification:new",
+
+    // A journey timeline row was appended. Carries the saved event so an open
+    // timeline updates live instead of polling. Both the traveller and their
+    // guardians watch the same timeline, so one emit serves both.
+    TIMELINE_EVENT: "timeline:event",
+
     // Handshake result, so a client knows which rooms it ended up in.
     READY: "realtime:ready"
 };

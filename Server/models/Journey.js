@@ -81,6 +81,27 @@ const routeSchema = new mongoose.Schema(
     { _id: false }
 );
 
+// One recorded position along the journey.
+//
+// Needed because currentLocation is OVERWRITTEN on every update, so nothing
+// survives from which average speed, maximum speed or stops could be derived.
+// Kept deliberately small — four numbers per point — and capped on write (see
+// TRACK_LIMIT in journeyController) so a long journey cannot grow the document
+// without bound.
+const trackPointSchema = new mongoose.Schema(
+    {
+        latitude: Number,
+        longitude: Number,
+        // Reported by the device where available (GPS gives it directly and
+        // far more accurately than differencing two fixes). Null when the
+        // browser does not supply it; the summary then derives speed from the
+        // distance and time between consecutive points instead.
+        speedKmh: Number,
+        at: Date
+    },
+    { _id: false }
+);
+
 const journeySchema = new mongoose.Schema(
     {
         userId: {
@@ -203,6 +224,91 @@ const journeySchema = new mongoose.Schema(
             default: 0
         },
 
+        // Recorded positions, oldest first. Capped on write. Empty on
+        // journeys created before this field existed, which the summary
+        // reports as "not recorded" rather than as zero.
+        track: {
+            type: [trackPointSchema],
+            default: []
+        },
+
+        // ==========================
+        // Safety Check-ins
+        // ==========================
+        //
+        // State for the background reminder scheduler (jobs/journeyReminders).
+        // Kept on the Journey rather than in the scheduler's memory so the
+        // cycle survives a restart and so two instances cannot double-send:
+        // every send is a conditional update on these timestamps.
+
+        // When the traveller is expected to arrive. Computed at start from the
+        // traffic-aware route estimate, so the ETA reminder fires against the
+        // real prediction rather than a fixed timeout. Zero-duration estimates
+        // (Maps disabled) leave this null and the ETA reminder is skipped.
+        expectedArrivalAt: {
+            type: Date,
+            default: null,
+            index: true
+        },
+
+        // Last time an "Are you safe?" check was raised.
+        lastSafetyCheckAt: {
+            type: Date,
+            default: null
+        },
+
+        // Last time the traveller actually answered one. Seeded at journey
+        // start: a journey that just began counts as freshly confirmed, so the
+        // first check is due one full interval later, not immediately.
+        lastSafeConfirmationAt: {
+            type: Date,
+            default: null
+        },
+
+        safetyCheckCount: {
+            type: Number,
+            default: 0
+        },
+
+        // Set once the guardian circle has been told the traveller went quiet,
+        // so the escalation cannot repeat every minute.
+        missedCheckinNotifiedAt: {
+            type: Date,
+            default: null
+        },
+
+        // Set once the "you haven't confirmed your arrival" nudge has fired.
+        arrivalReminderSentAt: {
+            type: Date,
+            default: null
+        },
+
+        // ==========================
+        // Automatic closure
+        // ==========================
+        //
+        // Distinguishes a journey the user ended from one the scheduler closed
+        // after prolonged silence. Kept as its own flag rather than inferred
+        // from safeArrivalConfirmed, because "ended without confirming" and
+        // "abandoned and auto-closed" are different facts and analytics should
+        // not conflate them.
+
+        autoClosed: {
+            type: Boolean,
+            default: false,
+            index: true
+        },
+
+        autoClosedAt: {
+            type: Date,
+            default: null
+        },
+
+        autoClosedReason: {
+            type: String,
+            default: ""
+        },
+
         // ==========================
         // Route Details
         // ==========================
@@ -280,5 +386,9 @@ journeySchema.index({ userId: 1, status: 1 });
 
 // Journey history: filter by user, sorted newest first.
 journeySchema.index({ userId: 1, createdAt: -1 });
+
+// The reminder scheduler sweeps every active journey once a minute. Without
+// this it would scan the whole collection sixty times an hour, forever.
+journeySchema.index({ status: 1, lastSafeConfirmationAt: 1 });
 
 module.exports = mongoose.model("Journey", journeySchema);

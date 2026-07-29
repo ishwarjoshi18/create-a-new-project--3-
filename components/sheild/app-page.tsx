@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { useNavigate } from "react-router-dom"
 import { ArrowLeft, ShieldCheck } from "lucide-react"
 import { Particles } from "./particles"
+import { useTranslation } from "@/src/i18n/useTranslation"
 
 export function AppPage({
   title,
@@ -15,6 +16,7 @@ export function AppPage({
   children: ReactNode
 }) {
   const navigate = useNavigate()
+  const { t } = useTranslation()
 
   return (
     <main id="main" tabIndex={-1} className="relative isolate min-h-screen overflow-hidden bg-background px-4 py-8">
@@ -38,7 +40,7 @@ export function AppPage({
             className="inline-flex items-center gap-2 rounded-full glass px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-primary/10"
           >
             <ArrowLeft className="size-4" />
-            Dashboard
+            {t("nav.dashboard")}
           </button>
           <span className="flex items-center gap-2 text-sm font-semibold tracking-tight">
             <ShieldCheck className="size-4 text-secondary" />

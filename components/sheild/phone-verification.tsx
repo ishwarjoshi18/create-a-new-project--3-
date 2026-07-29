@@ -6,18 +6,28 @@
 // performs the existing backend auth call.
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { ShieldCheck, ArrowLeft, Loader2, RotateCw, Smartphone } from "lucide-react"
+import {
+  ShieldCheck,
+  ArrowLeft,
+  FlaskConical,
+  Loader2,
+  RotateCw,
+  Smartphone,
+} from "lucide-react"
 
 import {
+  DEMO_OTP,
+  DEMO_OTP_CODE,
   OTP_EXPIRY_MS,
   RESEND_COOLDOWN_MS,
-  firebaseErrorMessage,
-  isFirebaseConfigured,
+  isOtpConfigured,
   maskPhone,
-  sendPhoneOtp,
-  verifyPhoneOtp,
+  otpErrorMessage,
+  sendOtp,
+  verifyOtp,
   type OtpSession,
-} from "@/lib/firebase"
+} from "@/lib/otp"
+import { useTranslation } from "@/src/i18n/useTranslation"
 
 const OTP_LENGTH = 6
 
@@ -37,12 +47,17 @@ export type PhoneVerificationProps = {
 
 export function PhoneVerification({
   phone,
-  title = "Verify your phone",
+  title,
   description,
-  actionLabel = "Verify & continue",
+  actionLabel,
   onVerified,
   onBack,
 }: PhoneVerificationProps) {
+  const { t } = useTranslation()
+  // Callers pass already-translated title/actionLabel; the fallbacks cover any
+  // caller that passes neither, so the component is never blank.
+  const resolvedTitle = title ?? t("otp.verifyPhone")
+  const resolvedAction = actionLabel ?? t("common.confirm")
   const [digits, setDigits] = useState<string[]>(Array(OTP_LENGTH).fill(""))
   const [status, setStatus] = useState<Status>("sending")
   const [error, setError] = useState("")
@@ -66,14 +81,14 @@ export function PhoneVerification({
     setDigits(Array(OTP_LENGTH).fill(""))
 
     try {
-      sessionRef.current = await sendPhoneOtp(phone)
+      sessionRef.current = await sendOtp(phone)
       setNow(Date.now())
       setStatus("ready")
       // Focus the first box so the code can be typed immediately.
       setTimeout(() => inputsRef.current[0]?.focus(), 60)
     } catch (err) {
       sessionRef.current = null
-      setError(firebaseErrorMessage(err))
+      setError(otpErrorMessage(err))
       setStatus("failed")
     }
   }, [phone])
@@ -154,9 +169,9 @@ export function PhoneVerification({
     setError("")
 
     try {
-      await verifyPhoneOtp(session, code)
+      await verifyOtp(session, code)
     } catch (err) {
-      setError(firebaseErrorMessage(err))
+      setError(otpErrorMessage(err))
       setStatus("ready")
       setDigits(Array(OTP_LENGTH).fill(""))
       setTimeout(() => inputsRef.current[0]?.focus(), 60)
@@ -168,17 +183,16 @@ export function PhoneVerification({
     try {
       await onVerified()
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Something went wrong.")
+      setError(err instanceof Error ? err.message : t("common.somethingWrong"))
       setStatus("failed")
     }
   }
 
-  if (!isFirebaseConfigured) {
+  if (!isOtpConfigured) {
     return (
       <div className="text-center">
         <p className="text-sm text-destructive" role="alert">
-          Phone verification isn&apos;t configured. Set the VITE_FIREBASE_*
-          variables in your .env and reload.
+          {t("otp.notConfigured")}
         </p>
         <button
           type="button"
@@ -186,7 +200,7 @@ export function PhoneVerification({
           className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-secondary hover:text-foreground"
         >
           <ArrowLeft className="size-4" />
-          Back
+          {t("common.back")}
         </button>
       </div>
     )
@@ -213,21 +227,62 @@ export function PhoneVerification({
       </div>
 
       <h1 className="mt-6 text-balance text-2xl font-semibold tracking-tight sm:text-3xl">
-        {title}
+        {resolvedTitle}
       </h1>
       <p className="mx-auto mt-2 max-w-sm text-pretty text-sm leading-relaxed text-muted-foreground">
-        {description ?? (
-          <>
-            We sent a 6-digit code by SMS to{" "}
-            <span className="font-medium text-foreground">{maskPhone(phone)}</span>.
-          </>
-        )}
+        {/* Demo mode sends no SMS, so it must not claim to have sent one. The
+            masked phone is interpolated into the sentence so Hindi word order
+            (phone in the middle) stays correct — the phone number itself is
+            never translated. */}
+        {description ??
+          (DEMO_OTP
+            ? t("otp.demoVerifying", { phone: maskPhone(phone) })
+            : t("otp.smsSentTo", { phone: maskPhone(phone) }))}
       </p>
+
+      {/* Demo mode: the code, shown above the input.
+          Previously demo mode announced itself with a badge and then left the
+          user to guess the six digits — which is the one thing a demo must not
+          do. The value is read from DEMO_OTP_CODE rather than written out
+          here, so what is displayed can never drift from what verifyOtp
+          actually accepts.
+
+          Styled with translucent blue over the surface rather than a solid
+          fill: this app is dark-only today (:root sets color-scheme: dark and
+          both Settings themes are dark), and alpha over the background is what
+          keeps the card correct if a light theme is ever introduced. */}
+      {DEMO_OTP && (
+        <aside
+          aria-label={t("otp.demoMode")}
+          className="mx-auto mt-6 w-full max-w-sm rounded-2xl border border-sky-400/45 bg-sky-500/[0.13] p-4 text-left shadow-[0_10px_30px_-16px_rgba(56,189,248,0.65)] sm:p-5"
+        >
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-400/20 px-2.5 py-1 text-[0.62rem] font-semibold uppercase tracking-[0.12em] text-sky-100 ring-1 ring-sky-300/40">
+            <FlaskConical className="size-3" />
+            {t("otp.demoMode")}
+          </span>
+
+          <p className="mt-3 text-[0.65rem] font-semibold uppercase tracking-[0.16em] text-sky-200/75">
+            {t("otp.verificationCode")}
+          </p>
+
+          {/* tabular-nums so the six glyphs are evenly spaced, and a negative
+              right margin to absorb the trailing letter-space that tracking
+              adds after the last digit — without it the number reads as
+              off-centre against the label above it. */}
+          <p className="mt-1 -mr-[0.28em] font-mono text-3xl font-bold tabular-nums tracking-[0.28em] text-sky-50 sm:text-4xl">
+            {DEMO_OTP_CODE}
+          </p>
+
+          <p className="mt-2.5 text-[0.68rem] leading-relaxed text-sky-100/70">
+            {t("otp.demoNoSms")}
+          </p>
+        </aside>
+      )}
 
       {status === "sending" && (
         <p className="mt-5 inline-flex items-center gap-2 text-sm text-muted-foreground">
           <Loader2 className="size-4 animate-spin text-secondary" />
-          Sending your code…
+          {t("otp.sendingCode")}
         </p>
       )}
 
@@ -252,7 +307,7 @@ export function PhoneVerification({
                 disabled={busy || expired || status === "failed"}
                 onChange={(e) => setDigit(i, e.target.value)}
                 onKeyDown={(e) => onKeyDown(i, e)}
-                aria-label={`Digit ${i + 1}`}
+                aria-label={t("otp.digitLabel", { n: i + 1 })}
                 className={`size-12 rounded-xl border bg-white/[0.03] text-center text-lg font-semibold text-foreground outline-none transition-all disabled:opacity-50 sm:size-14 sm:text-xl ${
                   error
                     ? "border-destructive/70"
@@ -272,13 +327,13 @@ export function PhoneVerification({
 
           {expired && !error && (
             <p className="mt-4 text-sm text-amber-300" role="alert">
-              This code has expired. Request a new one.
+              {t("otp.codeExpired")}
             </p>
           )}
 
           {!error && !expired && status === "ready" && (
             <p className="mt-4 text-xs text-muted-foreground">
-              Code expires in {formatSeconds(expiresIn)}
+              {t("otp.codeExpiresIn", { time: formatSeconds(expiresIn) })}
             </p>
           )}
 
@@ -290,15 +345,15 @@ export function PhoneVerification({
             {status === "verifying" ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Verifying
+                {t("otp.verifying")}
               </>
             ) : status === "completing" ? (
               <>
                 <Loader2 className="size-4 animate-spin" />
-                Signing you in
+                {t("otp.signingIn")}
               </>
             ) : (
-              actionLabel
+              resolvedAction
             )}
           </button>
         </form>
@@ -313,8 +368,8 @@ export function PhoneVerification({
         >
           <RotateCw className="size-3.5" />
           {canResend || expired
-            ? "Resend code"
-            : `Resend code in ${resendIn}s`}
+            ? t("otp.resendCode")
+            : t("otp.resendCodeIn", { seconds: resendIn })}
         </button>
 
         <button
@@ -324,7 +379,7 @@ export function PhoneVerification({
           className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
         >
           <ArrowLeft className="size-3.5" />
-          Use a different number
+          {t("otp.useDifferentNumber")}
         </button>
       </div>
     </div>

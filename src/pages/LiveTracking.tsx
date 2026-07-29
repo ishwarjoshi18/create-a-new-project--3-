@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import {
   Radar,
@@ -12,7 +12,6 @@ import {
   CloudSun,
   Sparkles,
   AlertTriangle,
-  Navigation2,
 } from "lucide-react"
 import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import {
@@ -45,10 +44,12 @@ import {
 import {
   ArrivalOverlay,
   EtaStrip,
+  RerouteBanner,
   RouteOverview,
+  SpeedGauge,
   StepBanner,
-  TrafficPill,
 } from "@/components/sheild/navigation-hud"
+import { JourneySafetyCard } from "@/components/sheild/journey-safety-card"
 import {
   ANNOUNCE_GATES,
   arrivalClock,
@@ -60,6 +61,16 @@ import {
 } from "@/lib/steps"
 import { NotificationCenter } from "@/components/sheild/notification-center"
 import { PredictiveRiskCard } from "@/components/sheild/predictive-risk-card"
+import { JourneyTimeline } from "@/components/sheild/journey-timeline"
+
+// Module 8: the report form is only fetched when someone chooses to file a
+// report, so it never weighs on the live tracking screen's first paint —
+// which is the most latency-sensitive screen in the app.
+const IncidentReportForm = lazy(() =>
+  import("@/components/sheild/incident-report-form").then((m) => ({
+    default: m.IncidentReportForm,
+  })),
+)
 import { VoiceCommandBar } from "@/components/sheild/voice-command-bar"
 import { ConnectionPill } from "@/components/sheild/live-alert-feed"
 import {
@@ -75,8 +86,14 @@ import {
   buildInstruction,
   computeNavState,
   estimateEta,
+  readSpeed,
   toKmh,
 } from "@/lib/navigation"
+import { useReroute } from "@/lib/reroute"
+import {
+  useJourneySafety,
+  type JourneySafetyInput,
+} from "@/lib/journey-safety"
 import { useBattery, useGeoTelemetry, useNetwork } from "@/lib/telemetry"
 import {
   cancelSpeech,
@@ -108,10 +125,11 @@ import {
   type RiskSignalId,
 } from "@/lib/predictive"
 import { useVoiceCommand } from "@/lib/voice-commands"
+import { recallRouteChoice } from "@/lib/route-intel"
 import { reverseGeocode } from "@/lib/geo"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
 import { TravelModeBadge } from "@/components/sheild/travel-mode"
-import { distanceBetween, formatDistance, formatDuration, getCurrentLocation } from "@/lib/geo"
+import { distanceBetween, formatDistance, getCurrentLocation } from "@/lib/geo"
 import type { Journey } from "@/lib/types"
 
 // How often the device persists its position to the backend. Unchanged: this
@@ -146,6 +164,7 @@ export default function LiveTrackingPage() {
   const [syncError, setSyncError] = useState("")
   const [now, setNow] = useState(() => Date.now())
   const [selectedRoute, setSelectedRoute] = useState<number | null>(null)
+  const [reportingIncident, setReportingIncident] = useState(false)
 
   const {
     data: journey,
@@ -419,7 +438,13 @@ export default function LiveTrackingPage() {
 
   const routes = useMemo(() => journey?.alternativeRoutes ?? [], [journey])
   const recommendedIndex = journey?.recommendedRoute ?? 0
-  const activeIndex = selectedRoute ?? recommendedIndex
+
+  // A route chosen on the planning screen wins over the recommendation until
+  // the user picks a different one here. The Journey schema has no field for
+  // "the route the traveller chose", so the choice arrives through the
+  // browser rather than through a backend change.
+  const plannedIndex = recallRouteChoice(journey?._id)
+  const activeIndex = selectedRoute ?? plannedIndex ?? recommendedIndex
   const activeRoute = routes[activeIndex]
 
   const nearbyGroups: NearbyGroup[] = useMemo(
@@ -494,7 +519,37 @@ export default function LiveTrackingPage() {
 
   useEffect(() => setVoiceOn(!isMuted()), [])
 
-  const activePolyline = activeRoute?.polyline || journey?.polyline || ""
+  // ==========================================
+  // Rerouting
+  // ==========================================
+  //
+  // Every route stored on the Journey starts from the ORIGINAL origin, so once
+  // the traveller leaves the planned line none of them describes how to get
+  // from where she is to where she is going. This asks the backend for fresh
+  // directions from the live position.
+  //
+  // `offRoute` is read from a ref inside the hook, so the circular dependency
+  // here is safe: deviation is measured against whichever route is currently
+  // being navigated, including one this hook produced.
+
+  const offRouteRef = useRef(false)
+
+  const reroute = useReroute({
+    journeyId,
+    position: telemetry.position,
+    destination: journey?.destination,
+    offRoute: offRouteRef.current,
+    // Suspended during an emergency. An SOS is not the moment to redraw the
+    // line under someone, and a guardian watching should keep seeing the route
+    // the alert was raised against.
+    enabled: !!journeyId && journey?.status !== "Emergency",
+  })
+
+  // The rerouted line takes over navigation when there is one. The Journey
+  // document is untouched, so the record a guardian is watching still shows
+  // the route this journey was planned and scored against.
+  const activePolyline =
+    reroute.route?.polyline || activeRoute?.polyline || journey?.polyline || ""
 
   // The live fix is fresher than the last position persisted server-side.
   const livePosition = useMemo(() => {
@@ -526,6 +581,9 @@ export default function LiveTrackingPage() {
     [activePolyline, livePosition, straightLineRemaining],
   )
 
+  // Published for the reroute watch, which reads it on its own clock.
+  offRouteRef.current = nav.offRoute
+
   // ==========================================
   // Step-based turn-by-turn
   // ==========================================
@@ -535,7 +593,13 @@ export default function LiveTrackingPage() {
   // stays as the fallback for journeys recorded before this build and for
   // routes created while Maps billing was off.
 
-  const routeSteps = activeRoute?.steps ?? []
+  // The route actually being navigated: a recalculated one when a deviation
+  // produced it, otherwise the one selected from the journey's own set. Steps,
+  // traffic and ETA all read from this so they describe the line on screen
+  // rather than the line the journey started on.
+  const navigatedRoute = reroute.route ?? activeRoute
+
+  const routeSteps = useMemo(() => navigatedRoute?.steps ?? [], [navigatedRoute])
   const hasSteps = routeSteps.length > 0
 
   // Decoding every step polyline on each GPS tick would be wasteful, so the
@@ -567,7 +631,6 @@ export default function LiveTrackingPage() {
   // `remainingMeters` further down, which pairs with a straight-line total to
   // drive the progress bar — mixing the two would make progress jump.
   const routeRemainingMeters = stepPosition?.remainingMeters ?? nav.remainingMeters
-  const spokenInstruction = stepInstruction?.speech ?? instruction.speech
 
   const speedKmh = toKmh(telemetry.speedMps)
 
@@ -576,10 +639,10 @@ export default function LiveTrackingPage() {
   const traffic = useMemo(
     () =>
       readTraffic(
-        activeRoute?.durationValue ?? journey?.durationSeconds,
-        activeRoute?.trafficDurationValue ?? journey?.trafficDurationSeconds,
+        navigatedRoute?.durationValue ?? journey?.durationSeconds,
+        navigatedRoute?.trafficDurationValue ?? journey?.trafficDurationSeconds,
       ),
-    [activeRoute, journey?.durationSeconds, journey?.trafficDurationSeconds],
+    [navigatedRoute, journey?.durationSeconds, journey?.trafficDurationSeconds],
   )
 
   const navEta = useMemo(
@@ -590,13 +653,21 @@ export default function LiveTrackingPage() {
         // Prefer the traffic-aware duration: pacing the ETA off free-flow time
         // is what makes a navigation app promise an arrival it cannot meet.
         routeDurationSeconds:
-          activeRoute?.trafficDurationValue ||
+          navigatedRoute?.trafficDurationValue ||
           journey?.trafficDurationSeconds ||
-          activeRoute?.durationValue ||
+          navigatedRoute?.durationValue ||
           journey?.durationSeconds,
-        routeDistanceMeters: activeRoute?.distanceValue ?? journey?.distanceMeters,
+        routeDistanceMeters: navigatedRoute?.distanceValue ?? journey?.distanceMeters,
       }),
-    [routeRemainingMeters, telemetry.speedMps, activeRoute, journey],
+    [routeRemainingMeters, telemetry.speedMps, navigatedRoute, journey],
+  )
+
+  // Live speed, read against what this travel mode normally sustains. SHEild
+  // has no posted speed limits, so the warning is phrased as a mismatch with
+  // the mode rather than as a limit breach — see readSpeed.
+  const speedAdvisory = useMemo(
+    () => readSpeed(speedKmh, journey?.travelMode),
+    [speedKmh, journey?.travelMode],
   )
 
   // Steps carry their own per-step durations, which beat a distance-scaled
@@ -748,6 +819,143 @@ export default function LiveTrackingPage() {
   )
 
   const assessment = usePredictiveRisk(riskInput)
+
+  // ==========================================
+  // Journey Safety Score
+  // ==========================================
+  //
+  // A third rating, and deliberately a different question from the two above.
+  // `journey.safetyScore` rates the ROUTE once, from emergency-service
+  // coverage. `assessment` rates the MOMENT, from device signals. This rates
+  // the JOURNEY: the hour, the community's reports along this route, the
+  // weather, the mode of travel, its length, deviations and who is watching.
+  //
+  // Every input is real. The community reports come from the same endpoint the
+  // Community Safety Map reads, matched to this route's own geometry.
+
+  // Reports near the route. Fetched once per journey: a report filed while
+  // someone is mid-journey is not worth a poll, and this endpoint is the one
+  // the community map already uses.
+  const journeyStart = journey?.startLocation
+  const { data: nearbyReports } = useAsync(
+    () =>
+      api
+        .getIncidentMap({
+          lat: journeyStart?.latitude,
+          lng: journeyStart?.longitude,
+          // Wide enough to cover a city journey's whole corridor; the engine
+          // then narrows to what actually lies along the route.
+          radius: 15000,
+          days: 30,
+          limit: 200,
+        })
+        .catch(() => null),
+    { enabled: !!journeyId && journeyStart?.latitude != null },
+  )
+
+  // Deviations are counted here rather than re-read from the timeline: the
+  // timeline panel already fetches it, and a second request for a number this
+  // screen can observe directly would be a duplicate call for no new fact.
+  const [deviationCount, setDeviationCount] = useState(0)
+  const wasOffRouteRef = useRef(false)
+
+  useEffect(() => {
+    if (nav.offRoute && !wasOffRouteRef.current) {
+      setDeviationCount((count) => count + 1)
+    }
+    wasOffRouteRef.current = nav.offRoute
+  }, [nav.offRoute])
+
+  useEffect(() => {
+    // A new journey starts from zero.
+    setDeviationCount(0)
+    wasOffRouteRef.current = false
+  }, [journeyId])
+
+  const journeyStartedAtMs = journey?.startedAt
+    ? new Date(journey.startedAt).getTime()
+    : null
+
+  const safetyInput: JourneySafetyInput = useMemo(
+    () => ({
+      polyline: activePolyline,
+      incidents: nearbyReports ? nearbyReports.incidents : null,
+      hour: new Date(now).getHours(),
+      weatherDescription: live?.weather?.description ?? null,
+      travelMode: journey?.travelMode ?? null,
+      plannedDurationSeconds:
+        navigatedRoute?.trafficDurationValue ||
+        navigatedRoute?.durationValue ||
+        journey?.trafficDurationSeconds ||
+        journey?.durationSeconds ||
+        null,
+      elapsedSeconds:
+        journeyStartedAtMs != null
+          ? Math.max(0, Math.round((now - journeyStartedAtMs) / 1000))
+          : null,
+      offRoute: nav.offRoute,
+      offRouteMeters: nav.match?.offRouteMeters ?? null,
+      deviationCount,
+      guardianCount: guardians.length,
+      guardiansOnline,
+      guardianAcknowledged: !!acknowledged,
+      police: journey?.nearbyPolice,
+      hospitals: journey?.nearbyHospitals,
+      emergency,
+    }),
+    [
+      activePolyline,
+      nearbyReports,
+      now,
+      live?.weather?.description,
+      journey?.travelMode,
+      journey?.trafficDurationSeconds,
+      journey?.durationSeconds,
+      journey?.nearbyPolice,
+      journey?.nearbyHospitals,
+      navigatedRoute,
+      journeyStartedAtMs,
+      nav.offRoute,
+      nav.match?.offRouteMeters,
+      deviationCount,
+      guardians.length,
+      guardiansOnline,
+      acknowledged,
+      emergency,
+    ],
+  )
+
+  const journeySafety = useJourneySafety(safetyInput)
+
+  // A journey crossing from green into yellow or red is worth telling the
+  // guardian circle about — and only the crossing, not every re-rating, or the
+  // alert becomes the thing people learn to ignore.
+  const previousBandRef = useRef<typeof journeySafety.band | null>(null)
+  useEffect(() => {
+    const previous = previousBandRef.current
+    previousBandRef.current = journeySafety.band
+
+    if (!journeyId || !previous || previous === journeySafety.band) return
+
+    const order = { green: 0, yellow: 1, red: 2 } as const
+    if (order[journeySafety.band] <= order[previous]) return
+
+    broadcast("risk-escalated", {
+      title:
+        journeySafety.band === "red"
+          ? `Journey becoming unsafe — safety score ${journeySafety.score}`
+          : `Journey safety score dropped to ${journeySafety.score}`,
+      body: journeySafety.headline,
+      category: "ai",
+      severity: journeySafety.band === "red" ? "danger" : "warning",
+    })
+  }, [
+    journeySafety.band,
+    journeySafety.score,
+    journeySafety.headline,
+    journeyId,
+    broadcast,
+  ])
 
   // Only an escalation is announced. Telling someone their risk dropped from
   // MEDIUM to LOW every few minutes is noise, and noise is what makes people
@@ -1265,14 +1473,6 @@ export default function LiveTrackingPage() {
       ? Math.max(0, Math.min(100, Math.round((1 - remainingMeters / totalMeters) * 100)))
       : 0
 
-  // Remaining time, scaled from the route's own total duration by how much of
-  // the distance is left. Marked as an estimate because it assumes steady pace.
-  const totalDurationSeconds =
-    activeRoute?.durationValue ?? journey.durationSeconds ?? 0
-  const remainingSeconds =
-    totalDurationSeconds > 0 ? Math.round(totalDurationSeconds * (1 - progress / 100)) : 0
-
-
   const legendKinds: MapMarker["kind"][] = [
     "start",
     "destination",
@@ -1384,12 +1584,17 @@ export default function LiveTrackingPage() {
                   controlsRef={mapControls}
                   onUserInteract={() => setFollowing(false)}
                   hideDefaultZoom
+                  // Turns the "you are here" dot into a heading cone and lets
+                  // the map ease it between fixes instead of teleporting.
+                  heading={telemetry.heading}
                   className="h-full w-full"
                 />
 
                 {/* Maneuver banner. Real Directions steps when the route has
-                    them; the geometry-derived banner otherwise. */}
-                <div className="pointer-events-none absolute inset-x-3 top-3 z-[500]">
+                    them; the geometry-derived banner otherwise. The reroute
+                    banner sits under it, so the instruction stays the top line
+                    even while a route is being recalculated. */}
+                <div className="pointer-events-none absolute inset-x-3 top-3 z-[500] space-y-2">
                   {stepInstruction && !nav.offRoute ? (
                     <StepBanner
                       instruction={stepInstruction}
@@ -1404,6 +1609,17 @@ export default function LiveTrackingPage() {
                       emergency={emergency}
                     />
                   )}
+
+                  <div className="pointer-events-auto">
+                    <RerouteBanner
+                      status={reroute.status}
+                      error={reroute.error}
+                      count={reroute.count}
+                      autoAvailable={reroute.autoAvailable}
+                      onReroute={reroute.reroute}
+                      onDismiss={reroute.dismiss}
+                    />
+                  </div>
                 </div>
 
                 <MapControlCluster
@@ -1515,6 +1731,15 @@ export default function LiveTrackingPage() {
                   </p>
                 </div>
 
+                {/* Speed. The dial is scaled to the journey's travel mode,
+                    not to a posted limit — SHEild receives none. */}
+                <div className="rounded-xl border border-border bg-input/25 p-3">
+                  <SpeedGauge
+                    advisory={speedAdvisory}
+                    travelMode={journey.travelMode}
+                  />
+                </div>
+
                 {/* Live conditions */}
                 <div className="grid grid-cols-2 gap-2.5">
                   <Tile
@@ -1538,10 +1763,16 @@ export default function LiveTrackingPage() {
                   />
                 </div>
 
+                {/* Journey Safety Score: rates this journey end to end, from
+                    the hour, the community's reports along this route, the
+                    weather, the travel mode, its length and who is watching.
+                    Shows its own arithmetic. */}
+                <JourneySafetyCard safety={journeySafety} />
+
                 {/* Predictive AI: rates this moment, continuously, from the
-                    live signals. The route-level analysis below rates the
-                    route and is unchanged. */}
-                <PredictiveRiskCard assessment={assessment} />
+                    live device signals. The route-level analysis below rates
+                    the route and is unchanged. */}
+                <PredictiveRiskCard assessment={assessment} compact />
 
                 {/* AI journey companion */}
                 {live && (
@@ -1662,6 +1893,33 @@ export default function LiveTrackingPage() {
                     />
                   </Section>
                 )}
+
+                {/* Live journey timeline (Module 1).
+                    Capped to the most recent entries with a "show earlier"
+                    toggle — a long journey produces enough events to bury the
+                    panels below it. */}
+                <Section title="Journey timeline">
+                  <JourneyTimeline
+                    journeyId={journey._id}
+                    collapseAfter={6}
+                  />
+                </Section>
+
+                {/* Incident reporting (Module 4), attached to this journey so
+                    it lands on the timeline and in the summary. */}
+                <Section title="Spotted something?">
+                  <button
+                    type="button"
+                    onClick={() => setReportingIncident(true)}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-2.5 text-sm font-medium text-amber-300 transition-colors hover:bg-amber-400/20"
+                  >
+                    <AlertTriangle className="size-4" />
+                    Report an incident
+                  </button>
+                  <p className="mt-2 text-[0.68rem] leading-relaxed text-muted-foreground">
+                    Reports help other travellers and appear on the community map.
+                  </p>
+                </Section>
 
                 {/* Nearby */}
                 <Section title="Nearby services">
@@ -1795,6 +2053,16 @@ export default function LiveTrackingPage() {
           }}
           onDismiss={() => setArrivalOpen(false)}
         />
+      )}
+
+      {reportingIncident && (
+        <Suspense fallback={null}>
+          <IncidentReportForm
+            journeyId={journey._id}
+            initialLocation={journey.currentLocation}
+            onClose={() => setReportingIncident(false)}
+          />
+        </Suspense>
       )}
     </div>
   )

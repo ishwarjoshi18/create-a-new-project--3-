@@ -201,6 +201,204 @@ const aggregateTravelModes = async (userId, from) => {
     }));
 };
 
+// ==========================================
+// Personal Safety Analytics (Module 6)
+// ==========================================
+//
+// Additive: the weekly/monthly shapes above are untouched. These fill the
+// cards the dashboard could not previously answer — longest journey, most
+// frequent destination, average safety score and guardian responsiveness.
+
+// The route safety score of a journey, averaged. Journeys created while Maps
+// was unavailable stored 0, which is a MISSING value, not a score of zero —
+// averaging those in would drag the figure down and report a data gap as a
+// safety finding. They are excluded, and the count of what was actually
+// averaged is returned so the UI can say "based on N journeys".
+const aggregateSafetyScore = async (userId, from) => {
+
+    const [row] = await Journey.aggregate([
+        {
+            $match: {
+                userId: new mongoose.Types.ObjectId(userId),
+                createdAt: { $gte: from },
+                safetyScore: { $gt: 0 }
+            }
+        },
+        {
+            $group: {
+                _id: null,
+                averageSafetyScore: { $avg: "$safetyScore" },
+                scoredJourneys: { $sum: 1 }
+            }
+        }
+    ]);
+
+    return {
+        averageSafetyScore: row ? Math.round(row.averageSafetyScore) : null,
+        scoredJourneys: row?.scoredJourneys || 0
+    };
+};
+
+// The single longest journey by distance in the window.
+const findLongestJourney = async (userId, from) => {
+
+    const [journey] = await Journey.find({
+        userId,
+        createdAt: { $gte: from },
+        distanceMeters: { $gt: 0 }
+    })
+        .sort({ distanceMeters: -1 })
+        .limit(1)
+        .select("distanceMeters durationSeconds destination startLocation createdAt travelMode")
+        .lean();
+
+    if (!journey) return null;
+
+    return {
+        journeyId: String(journey._id),
+        distanceMeters: journey.distanceMeters,
+        durationSeconds: journey.durationSeconds || 0,
+        to: journey.destination?.address || "",
+        from: journey.startLocation?.address || "",
+        travelMode: journey.travelMode || null,
+        at: journey.createdAt
+    };
+};
+
+// Most frequent destination, grouped by address.
+//
+// Grouped on the address STRING rather than on coordinates: two trips to the
+// same place have slightly different GPS fixes and would never group, whereas
+// the geocoded address is stable. Journeys with no recorded address are
+// skipped rather than collapsing into one "" bucket that would usually win.
+const findFrequentDestination = async (userId, from) => {
+
+    const [row] = await Journey.aggregate([
+        {
+            $match: {
+                userId: new mongoose.Types.ObjectId(userId),
+                createdAt: { $gte: from },
+                "destination.address": { $nin: [null, ""] }
+            }
+        },
+        {
+            $group: {
+                _id: "$destination.address",
+                visits: { $sum: 1 },
+                lastVisit: { $max: "$createdAt" }
+            }
+        },
+        { $sort: { visits: -1, lastVisit: -1 } },
+        { $limit: 1 }
+    ]);
+
+    if (!row) return null;
+
+    return {
+        address: row._id,
+        visits: row.visits,
+        lastVisit: row.lastVisit
+    };
+};
+
+// Guardian responsiveness, read from the timeline rather than recomputed:
+// the timeline is the record of what guardians actually did, so these counts
+// always match what the journey summaries show.
+const aggregateGuardianActivity = async (userId, from) => {
+
+    const JourneyEvent = require("../models/JourneyEvent");
+    const {
+        TIMELINE_EVENTS,
+        GUARDIAN_ACTIVITY_EVENTS
+    } = require("../constants/timeline");
+
+    const rows = await JourneyEvent.aggregate([
+        {
+            $match: {
+                userId: new mongoose.Types.ObjectId(userId),
+                at: { $gte: from },
+                type: { $in: GUARDIAN_ACTIVITY_EVENTS }
+            }
+        },
+        { $group: { _id: "$type", count: { $sum: 1 } } }
+    ]);
+
+    const byType = rows.reduce((out, row) => {
+        out[row._id] = row.count;
+        return out;
+    }, {});
+
+    return {
+        totalResponses: rows.reduce((sum, row) => sum + row.count, 0),
+        connected: byType[TIMELINE_EVENTS.GUARDIAN_CONNECTED] || 0,
+        viewed: byType[TIMELINE_EVENTS.GUARDIAN_VIEWED] || 0,
+        acknowledged: byType[TIMELINE_EVENTS.GUARDIAN_ACKNOWLEDGED] || 0
+    };
+};
+
+/**
+ * The Personal Safety Analytics dashboard.
+ *
+ * A superset of the monthly view: it reuses the same window aggregation and
+ * adds the cards that needed new queries. Returned under its own key so no
+ * existing consumer of getMonthlyAnalytics is affected.
+ */
+const getSafetyAnalytics = async (userId, days = ANALYTICS.MONTHLY_DAYS) => {
+
+    const from = startOfDay(daysAgo(days - 1));
+
+    const [
+        user,
+        window,
+        trend,
+        travelModes,
+        safetyScore,
+        longestJourney,
+        frequentDestination,
+        guardianActivity
+    ] = await Promise.all([
+        loadUser(userId),
+        aggregateWindow(userId, from),
+        aggregateDailyTrend(userId, from, days),
+        aggregateTravelModes(userId, from),
+        aggregateSafetyScore(userId, from),
+        findLongestJourney(userId, from),
+        findFrequentDestination(userId, from),
+        aggregateGuardianActivity(userId, from)
+    ]);
+
+    return {
+        period: { from: from.toISOString(), to: new Date().toISOString(), days },
+
+        cards: {
+            totalJourneys: window.totalJourneys,
+            safeJourneys: window.safeJourneys,
+            totalDistanceMeters: window.distanceMeters,
+            totalDurationSeconds: window.durationSeconds,
+            // null, not 0, when nothing in the window carried a score.
+            averageSafetyScore: safetyScore.averageSafetyScore,
+            scoredJourneys: safetyScore.scoredJourneys,
+            sosTriggered: window.emergencyJourneys,
+            guardianResponses: guardianActivity.totalResponses,
+            completionRate: toPercentage(window.completedJourneys, window.totalJourneys),
+            safeJourneyRate: toPercentage(window.safeJourneys, window.totalJourneys)
+        },
+
+        guardianActivity,
+        longestJourney,
+        frequentDestination,
+
+        monthlyTrend: trend,
+        travelModes,
+
+        trustScore: user.trustScore ?? TRUST_SCORE.INITIAL,
+        safetyLevel: user.safetyLevel,
+        safetyBadge: user.safetyBadge,
+        badges: user.badges || [],
+        lifetime: user.stats || {}
+    };
+};
+
 const loadUser = async (userId) => {
 
     const user = await User.findById(userId).lean();
@@ -329,5 +527,6 @@ const getMonthlyAnalytics = async (userId, days = ANALYTICS.MONTHLY_DAYS) => {
 module.exports = {
     getWeeklyAnalytics,
     getMonthlyAnalytics,
+    getSafetyAnalytics,
     toPercentage
 };

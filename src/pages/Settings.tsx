@@ -4,6 +4,7 @@ import {
   Settings as SettingsIcon,
   BellRing,
   Lock,
+  Languages,
   MapPin,
   Palette,
   Siren,
@@ -30,6 +31,7 @@ import {
 } from "@/lib/session"
 import { useRequireAuth } from "@/lib/hooks"
 import { cn } from "@/lib/utils"
+import { useTranslation, type Language } from "@/src/i18n/useTranslation"
 
 // Theme is the one preference the frontend can honour on its own, so it is
 // the only one stored. Everything else needs a backend field that does not
@@ -42,6 +44,7 @@ export default function SettingsPage() {
   const navigate = useNavigate()
   const { user, ready } = useRequireAuth()
   const toast = useToast()
+  const { t, language, setLanguage, languages, languageMeta } = useTranslation()
 
   const [theme, setTheme] = useState<Theme>("dark")
   const [loggingOut, setLoggingOut] = useState(false)
@@ -65,7 +68,20 @@ export default function SettingsPage() {
     setTheme(next)
     localStorage.setItem(THEME_KEY, next)
     document.documentElement.dataset.sheildTheme = next
-    toast.success(`Theme set to ${next === "dark" ? "Aurora" : "Midnight"}`)
+    toast.success(
+      t("settings.themeSaved", {
+        name: next === "dark" ? t("settings.themeAurora") : t("settings.themeMidnight"),
+      }),
+    )
+  }
+
+  function applyLanguage(next: Language) {
+    if (next === language) return
+    // Persistence and the <html lang> update happen inside the provider; this
+    // only fires the confirmation. The toast is read in the NEW language, since
+    // setLanguage re-renders synchronously before the toast is shown.
+    setLanguage(next)
+    toast.success(next === "hi" ? "भाषा हिन्दी पर सेट की गई" : "Language set to English")
   }
 
   function handleLogout() {
@@ -96,129 +112,183 @@ export default function SettingsPage() {
             </span>
             <div>
               <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-                Settings
+                {t("settings.title")}
               </h1>
               <p className="text-sm text-muted-foreground">
-                Preferences for your SHEild account.
+                {t("settings.subtitle")}
               </p>
             </div>
           </header>
 
+          {/* Language — the switcher. Changing it re-renders the whole app in the
+              chosen language immediately (no reload) and persists to
+              localStorage, so the next visit opens in the same language. */}
+          <Section
+            icon={<Languages className="size-4" />}
+            title={t("settings.language")}
+            desc={t("settings.languageDesc")}
+          >
+            <div
+              role="radiogroup"
+              aria-label={t("settings.language")}
+              className="grid gap-3 sm:grid-cols-2"
+            >
+              {languages.map((code) => {
+                const active = language === code
+                return (
+                  <button
+                    key={code}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => applyLanguage(code)}
+                    className={cn(
+                      "flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all duration-200",
+                      active
+                        ? "border-secondary/60 bg-secondary/10 shadow-[0_0_24px_-10px_rgba(192,132,252,0.9)]"
+                        : "border-border bg-input/25 hover:border-secondary/40",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "flex size-10 shrink-0 items-center justify-center rounded-xl text-base font-semibold ring-1",
+                        active
+                          ? "bg-secondary/15 text-secondary ring-secondary/40"
+                          : "bg-primary/10 text-muted-foreground ring-border",
+                      )}
+                    >
+                      {code === "hi" ? "अ" : "A"}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-foreground">
+                        {languageMeta[code].nativeLabel}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">
+                        {code === "hi"
+                          ? t("settings.hindiNative")
+                          : t("settings.englishNative")}
+                      </span>
+                    </span>
+                    {active && <Check className="size-4 shrink-0 text-secondary" />}
+                  </button>
+                )
+              })}
+            </div>
+          </Section>
+
           {/* Appearance — genuinely functional */}
           <Section
             icon={<Palette className="size-4" />}
-            title="Appearance"
-            desc="Choose how SHEild looks on this device."
+            title={t("settings.appearance")}
+            desc={t("settings.appearanceDesc")}
           >
             <div className="grid gap-3 sm:grid-cols-2">
               <ThemeOption
                 active={theme === "dark"}
                 onClick={() => applyTheme("dark")}
-                name="Aurora"
-                desc="Purple and pink gradients"
+                name={t("settings.themeAurora")}
+                desc={t("settings.themeAuroraDesc")}
                 swatch="linear-gradient(120deg,#A855F7,#EC4899)"
               />
               <ThemeOption
                 active={theme === "midnight"}
                 onClick={() => applyTheme("midnight")}
-                name="Midnight"
-                desc="Deeper, lower contrast"
+                name={t("settings.themeMidnight")}
+                desc={t("settings.themeMidnightDesc")}
                 swatch="linear-gradient(120deg,#1e2650,#0b1026)"
               />
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
-              Saved on this device. SHEild is designed dark-first for night-time
-              visibility, so a light theme isn&apos;t offered.
+              {t("settings.themeNote")}
             </p>
           </Section>
 
           {/* Notifications */}
           <Section
             icon={<BellRing className="size-4" />}
-            title="Notifications"
-            desc="How your guardians and you are alerted."
+            title={t("settings.notifications")}
+            desc={t("settings.notificationsDesc")}
             comingSoon
+            comingSoonLabel={t("common.comingSoon")}
           >
-            <Pending label="Guardian alert notifications" />
-            <Pending label="SOS vibration and sound" />
-            <Pending label="Journey reminder nudges" />
+            <Pending label={t("settings.notifGuardianAlerts")} badge={t("common.notAvailable")} />
+            <Pending label={t("settings.notifSosSound")} badge={t("common.notAvailable")} />
+            <Pending label={t("settings.notifJourneyReminders")} badge={t("common.notAvailable")} />
           </Section>
 
           {/* Privacy */}
           <Section
             icon={<Lock className="size-4" />}
-            title="Privacy"
-            desc="Who can see your information."
+            title={t("settings.privacy")}
+            desc={t("settings.privacyDesc")}
             comingSoon
+            comingSoonLabel={t("common.comingSoon")}
           >
-            <Pending label="Hide phone number from guardians" />
-            <Pending label="Journey history visibility" />
+            <Pending label={t("settings.privacyHidePhone")} badge={t("common.notAvailable")} />
+            <Pending label={t("settings.privacyHistoryVisibility")} badge={t("common.notAvailable")} />
           </Section>
 
           {/* Location */}
           <Section
             icon={<MapPin className="size-4" />}
-            title="Location"
-            desc="How your position is shared during a journey."
+            title={t("settings.location")}
+            desc={t("settings.locationDesc")}
           >
             <div className="rounded-xl border border-border bg-input/25 p-4">
               <p className="text-sm font-medium text-foreground">
-                Live location sharing
+                {t("settings.liveLocationSharing")}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                Your location is shared with your guardian circle only while a
-                journey is active, and pushed every 30 seconds. It stops the
-                moment you confirm safe arrival. This is core to how SHEild
-                protects you, so it can&apos;t be switched off mid-journey — end
-                the journey instead.
+                {t("settings.liveLocationBody")}
               </p>
               <p className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[0.7rem] font-medium text-emerald-300 ring-1 ring-emerald-500/30">
                 <Check className="size-3" />
-                Active during journeys only
+                {t("settings.activeDuringJourneys")}
               </p>
             </div>
             <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
               <Info className="mt-0.5 size-3.5 shrink-0 text-secondary" />
-              Browser location permission is controlled in your browser
-              settings, not here.
+              {t("settings.browserPermissionNote")}
             </p>
           </Section>
 
           {/* Emergency preferences */}
           <Section
             icon={<Siren className="size-4" />}
-            title="Emergency preferences"
-            desc="What happens when you trigger an SOS."
+            title={t("settings.emergencyPrefs")}
+            desc={t("settings.emergencyPrefsDesc")}
             comingSoon
+            comingSoonLabel={t("common.comingSoon")}
           >
-            <Pending label="Auto-call primary guardian" />
-            <Pending label="Countdown before alert is sent" />
-            <Pending label="Share audio recording with guardians" />
+            <Pending label={t("settings.emergencyAutoCall")} badge={t("common.notAvailable")} />
+            <Pending label={t("settings.emergencyCountdown")} badge={t("common.notAvailable")} />
+            <Pending label={t("settings.emergencyShareAudio")} badge={t("common.notAvailable")} />
           </Section>
 
           {/* Account */}
           <Section
             icon={<UserCog className="size-4" />}
-            title="Account"
-            desc="Manage your SHEild account."
+            title={t("settings.account")}
+            desc={t("settings.accountDesc")}
           >
             <div className="space-y-2.5">
               <ActionRow
                 icon={<UserCog className="size-4" />}
-                label="Edit profile details"
-                desc="Name, email and phone number"
+                label={t("settings.editProfile")}
+                desc={t("settings.editProfileDesc")}
                 onClick={() => navigate("/profile")}
               />
               <ActionRow
                 icon={<Users className="size-4" />}
-                label="Guardian circle"
-                desc="Add or remove trusted contacts"
+                label={t("nav.guardianCircle")}
+                desc={t("settings.guardianCircleDesc")}
                 onClick={() => navigate("/guardian")}
               />
               <ActionRow
                 icon={<LogOut className="size-4" />}
-                label={loggingOut ? "Signing out…" : "Log out"}
-                desc="Sign out on this device"
+                label={loggingOut ? t("common.loggingOut") : t("common.logout")}
+                desc={t("settings.logoutDesc")}
                 onClick={handleLogout}
                 danger
               />
@@ -227,12 +297,11 @@ export default function SettingsPage() {
             <div className="mt-4 rounded-xl border border-border bg-input/25 p-4">
               <p className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                 <Trash2 className="size-4" />
-                Delete account
-                <SoonBadge />
+                {t("settings.deleteAccount")}
+                <SoonBadge label={t("common.comingSoon")} />
               </p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                Account deletion isn&apos;t available yet. Contact support if you
-                need your data removed.
+                {t("settings.deleteAccountBody")}
               </p>
             </div>
 
@@ -245,29 +314,29 @@ export default function SettingsPage() {
 
           <Section
             icon={<Smartphone className="size-4" />}
-            title="Devices & session"
-            desc="Where you're signed in, and how long this session lasts."
+            title={t("settings.devices")}
+            desc={t("settings.devicesDesc")}
           >
             {/* Session lifetime, read from the token itself. It used to be
                 discovered only when a request started failing. */}
             <div className="rounded-xl border border-border bg-input/25 p-4">
               <p className="flex flex-wrap items-center justify-between gap-2 text-sm font-medium text-foreground">
-                This session
+                {t("settings.thisSession")}
                 {session.expiringSoon && (
                   <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[0.65rem] font-semibold text-amber-300">
-                    Expiring soon
+                    {t("settings.expiringSoon")}
                   </span>
                 )}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                 {session.expiresAt
-                  ? `Signs out automatically ${new Date(session.expiresAt).toLocaleString()}.`
-                  : "This token carries no expiry claim, so the server decides when it ends."}
+                  ? t("settings.sessionExpiresAt", {
+                      when: new Date(session.expiresAt).toLocaleString(language),
+                    })
+                  : t("settings.sessionNoExpiry")}
               </p>
               <p className="mt-2 text-[0.68rem] leading-relaxed text-muted-foreground">
-                Signing out clears this device completely. It cannot revoke a
-                token already copied off it — that needs a server-side session
-                store, which SHEild does not have yet.
+                {t("settings.sessionSignOutNote")}
               </p>
             </div>
 
@@ -285,14 +354,18 @@ export default function SettingsPage() {
                       {device.name}
                       {device.id === thisDeviceId && (
                         <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[0.62rem] font-semibold text-emerald-300">
-                          This device
+                          {t("common.thisDevice")}
                         </span>
                       )}
                     </p>
                     <p className="text-[0.68rem] text-muted-foreground">
-                      {device.role === "guardian" ? "Guardian account" : "User account"}
-                      {" · first used "}
-                      {new Date(device.firstSeen).toLocaleDateString()}
+                      {device.role === "guardian"
+                        ? t("settings.guardianAccount")
+                        : t("settings.userAccount")}
+                      {" · "}
+                      {t("settings.firstUsed", {
+                        date: new Date(device.firstSeen).toLocaleDateString(language),
+                      })}
                     </p>
                   </div>
                   {device.id !== thisDeviceId && (
@@ -301,11 +374,11 @@ export default function SettingsPage() {
                       onClick={() => {
                         forgetDevice(device.id)
                         setDevices(listDevices())
-                        toast.success("Device forgotten")
+                        toast.success(t("settings.deviceForgotten"))
                       }}
                       className="shrink-0 rounded-lg border border-border px-2.5 py-1.5 text-[0.68rem] font-medium text-muted-foreground transition-colors hover:border-rose-500/40 hover:text-rose-200"
                     >
-                      Forget
+                      {t("common.forget")}
                     </button>
                   )}
                 </div>
@@ -313,9 +386,7 @@ export default function SettingsPage() {
             </div>
 
             <p className="mt-3 text-[0.68rem] leading-relaxed text-muted-foreground">
-              Devices are recognised by a random id stored in this browser, not
-              by fingerprinting. Clearing your browser data makes it look like a
-              new device, and this list is local to it.
+              {t("settings.devicesNote")}
             </p>
           </Section>
         </div>
@@ -330,12 +401,14 @@ function Section({
   desc,
   children,
   comingSoon,
+  comingSoonLabel,
 }: {
   icon: React.ReactNode
   title: string
   desc: string
   children: React.ReactNode
   comingSoon?: boolean
+  comingSoonLabel?: string
 }) {
   return (
     <section className="mt-4 rounded-2xl glass p-5 sm:p-6">
@@ -344,7 +417,7 @@ function Section({
           <span className="text-secondary">{icon}</span>
           {title}
         </h2>
-        {comingSoon && <SoonBadge />}
+        {comingSoon && <SoonBadge label={comingSoonLabel} />}
       </div>
       <p className="mt-1 text-xs text-muted-foreground">{desc}</p>
       <div className="mt-4">{children}</div>
@@ -352,22 +425,22 @@ function Section({
   )
 }
 
-function SoonBadge() {
+function SoonBadge({ label }: { label?: string }) {
   return (
     <span className="rounded-full bg-secondary/15 px-2 py-0.5 text-[0.6rem] font-semibold uppercase tracking-wide text-secondary">
-      Coming soon
+      {label ?? "Coming soon"}
     </span>
   )
 }
 
 // A preference with no backend field yet. Deliberately not a working switch:
 // a toggle that silently forgets its value reads as a broken safety control.
-function Pending({ label }: { label: string }) {
+function Pending({ label, badge }: { label: string; badge: string }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-border/50 py-3 last:border-0">
       <span className="text-sm text-muted-foreground">{label}</span>
       <span className="shrink-0 rounded-full border border-border px-2.5 py-1 text-[0.65rem] font-medium text-muted-foreground">
-        Not yet available
+        {badge}
       </span>
     </div>
   )

@@ -177,6 +177,29 @@ const userSchema = new mongoose.Schema(
         isVerified: {
             type: Boolean,
             default: false
+        },
+
+        // ==========================
+        // Moderation privilege
+        // ==========================
+        //
+        // Additive, and deliberately NOT part of the JWT.
+        //
+        // Putting it in the token would mean changing how tokens are signed —
+        // touching authentication, which this work must not do — and would let
+        // a privilege stay live in an already-issued token for its full 7-day
+        // expiry after being revoked. Reading it from the database on each
+        // admin request costs one indexed lookup and makes revocation
+        // immediate.
+        //
+        // There is no endpoint that grants this. It is set out-of-band (a
+        // direct database update, or scripts/grantAdmin.js), because an API
+        // that can promote an account is an API that can be abused to promote
+        // one.
+        isAdmin: {
+            type: Boolean,
+            default: false,
+            index: true
         }
     },
 

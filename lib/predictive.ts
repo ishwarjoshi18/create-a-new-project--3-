@@ -141,7 +141,10 @@ export const ACK_GRACE_MS = 3 * 60 * 1000
 export const NIGHT_START_HOUR = 22
 export const NIGHT_END_HOUR = 5
 
-const SEVERE_WEATHER = /rain|storm|thunder|hail|snow|fog|mist|squall/i
+// Exported so the Journey Safety Engine tests weather against the same
+// pattern. Two safety ratings that disagree about whether it is raining would
+// be worse than either of them alone.
+export const SEVERE_WEATHER = /rain|storm|thunder|hail|snow|fog|mist|squall/i
 
 export function isNightHour(hour: number): boolean {
   return hour >= NIGHT_START_HOUR || hour < NIGHT_END_HOUR

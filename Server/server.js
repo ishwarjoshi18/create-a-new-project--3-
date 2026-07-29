@@ -6,6 +6,9 @@ const mongoose = require("mongoose");
 const app = require("./app");
 const connectDB = require("./config/db");
 const { initRealtime, closeRealtime } = require("./realtime");
+const { startScheduler, stopScheduler } = require("./jobs/scheduler");
+const { initFirebaseAdmin } = require("./config/firebaseAdmin");
+const { initStorage } = require("./services/storage");
 
 const PORT = process.env.PORT || 5000;
 
@@ -40,6 +43,21 @@ const startServer = async () => {
 
         initRealtime(server);
 
+        // Push credentials are optional: without them the notification system
+        // still records and displays everything, it just cannot reach a closed
+        // app. Initialised here so the outcome is reported once at startup
+        // rather than discovered on the first SOS.
+        initFirebaseAdmin();
+
+        // Media storage. Reports the active driver and any misconfiguration
+        // now, rather than on the first upload attempt.
+        await initStorage();
+
+        // Journey safety check-ins, missed-check-in escalation and ETA
+        // reminders. Started after connectDB so a tick can never fire against
+        // a closed connection.
+        startScheduler();
+
         server.listen(PORT, () => {
             console.log("=================================");
             console.log("🚀 SHEild Backend Started");
@@ -71,6 +89,10 @@ const registerShutdownHooks = (server) => {
     const shutdown = async (signal) => {
 
         console.log(`\n${signal} received. Shutting down gracefully...`);
+
+        // Stopped before the Mongo pool closes, so an in-flight sweep is not
+        // cut off mid-write.
+        await stopScheduler();
 
         // Open sockets keep the HTTP server alive, so they are closed first or
         // server.close() would never fire its callback.

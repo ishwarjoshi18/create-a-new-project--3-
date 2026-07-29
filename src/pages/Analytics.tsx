@@ -18,6 +18,7 @@ import { Sidebar, SIDEBAR_WIDTH_CLASS } from "@/components/sheild/sidebar"
 import { Particles } from "@/components/sheild/particles"
 import { CardSkeleton, ErrorState, PageLoader } from "@/components/sheild/states"
 import { AiCard } from "@/components/sheild/ai-card"
+import { SafetyAnalyticsPanel } from "@/components/sheild/safety-analytics-panel"
 import { TravelModeIcon } from "@/components/sheild/travel-mode"
 import { Counter } from "@/components/sheild/counter"
 import { api } from "@/lib/api"
@@ -171,6 +172,11 @@ export default function AnalyticsPage() {
                   }
                 />
               </section>
+
+              {/* Personal Safety Analytics.
+                  Fetches independently, so a failure here shows a retry in
+                  place rather than blanking the trends below it. */}
+              <SafetyAnalyticsPanel enabled={ready} className="mt-4" />
 
               {/* AI patterns */}
               <AiCard context="analytics" className="mt-4" />

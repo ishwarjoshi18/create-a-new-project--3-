@@ -12,6 +12,7 @@ const { signGuardianToken } = require("../utils/token");
 const { ID_PREFIX, generateUniqueId } = require("../utils/generateId");
 const { syncAchievementsById } = require("../services/safetyIntelligenceService");
 const { emitToUser, SERVER_EVENTS } = require("../realtime");
+const timelineService = require("../services/timelineService");
 
 const {
     validateGuardianSignup,
@@ -291,6 +292,23 @@ const getGuardianDashboard = asyncHandler(async (req, res) => {
         userId: user._id,
         status: { $in: ACTIVE_JOURNEY_STATUSES }
     }).lean();
+
+    // "Guardian viewed journey" on the live journey's timeline, so the
+    // traveller can see their circle was actually watching. The dashboard
+    // polls, so the recorder de-duplicates within a one-minute window — this
+    // records attention, not request count. Never allowed to fail the
+    // dashboard.
+    if (activeJourney) {
+        try {
+            await timelineService.recordGuardianViewed(activeJourney, {
+                sheildId: guardian.sheildId,
+                guardianName: guardian.guardianName,
+                relation: guardian.relation
+            });
+        } catch (error) {
+            console.error("⚠️  Timeline (guardian-viewed) failed:", error.message);
+        }
+    }
 
     // Recent journeys, so the portal can replay a completed one and show a
     // record of past emergencies rather than only the live moment. Additive:

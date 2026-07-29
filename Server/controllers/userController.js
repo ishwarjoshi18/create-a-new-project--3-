@@ -6,7 +6,8 @@ const { sendSuccess } = require("../utils/apiResponse");
 
 const {
     getWeeklyAnalytics,
-    getMonthlyAnalytics
+    getMonthlyAnalytics,
+    getSafetyAnalytics
 } = require("../services/analyticsService");
 
 const { validateAnalyticsQuery } = require("../validators/analyticsValidator");
@@ -145,10 +146,29 @@ const getMonthlyAnalyticsHandler = asyncHandler(async (req, res) => {
     });
 });
 
+// ==========================================
+// Personal Safety Analytics
+// ==========================================
+//
+// The dashboard view: the monthly window plus the cards that needed their own
+// aggregations. Additive — the two handlers above are unchanged.
+
+const getSafetyAnalyticsHandler = asyncHandler(async (req, res) => {
+
+    const { days } = validateAnalyticsQuery(req.query, ANALYTICS.MONTHLY_DAYS);
+
+    const analytics = await getSafetyAnalytics(req.user.id, days);
+
+    return sendSuccess(res, {
+        data: { analytics }
+    });
+});
+
 module.exports = {
     getProfile,
     updateProfile,
     getGuardians,
     getWeeklyAnalytics: getWeeklyAnalyticsHandler,
-    getMonthlyAnalytics: getMonthlyAnalyticsHandler
+    getMonthlyAnalytics: getMonthlyAnalyticsHandler,
+    getSafetyAnalytics: getSafetyAnalyticsHandler
 };

@@ -37,6 +37,8 @@ import {
   type TrafficReading,
 } from "@/lib/steps"
 import { formatDistance, formatDuration } from "@/lib/geo"
+import type { SpeedAdvisory } from "@/lib/navigation"
+import type { RerouteStatus } from "@/lib/reroute"
 import { cn } from "@/lib/utils"
 import type { RouteStep } from "@/lib/types"
 
@@ -300,6 +302,251 @@ export function EtaStrip({
       </span>
 
       <TrafficPill traffic={traffic} />
+    </div>
+  )
+}
+
+// ==========================================
+// Speed
+// ==========================================
+
+const SPEED_TONE: Record<SpeedAdvisory["level"], string> = {
+  unknown: "text-muted-foreground",
+  stopped: "text-muted-foreground",
+  normal: "text-emerald-300",
+  brisk: "text-amber-300",
+  over: "text-rose-300",
+}
+
+const SPEED_ARC_STROKE: Record<SpeedAdvisory["level"], string> = {
+  unknown: "#64748B",
+  stopped: "#64748B",
+  normal: "#34D399",
+  brisk: "#FBBF24",
+  over: "#FB7185",
+}
+
+const SPEED_RADIUS = 26
+// Three-quarter dial: the gap at the bottom is where the reading sits.
+const SPEED_SWEEP = 0.75 * 2 * Math.PI * SPEED_RADIUS
+const SPEED_TRACK = 2 * Math.PI * SPEED_RADIUS
+
+/**
+ * Live speed as a dial, with the mode's own envelope as the scale.
+ *
+ * SHEild receives no posted speed limits — Directions does not return them and
+ * the Roads API's speedLimits endpoint is Enterprise-only. So the warning is
+ * phrased against what the chosen travel mode normally sustains, which is a
+ * claim the app can actually stand behind, and it says so on the tooltip.
+ */
+export const SpeedGauge = memo(function SpeedGauge({
+  advisory,
+  travelMode,
+  className,
+}: {
+  advisory: SpeedAdvisory
+  travelMode?: string | null
+  className?: string
+}) {
+  const offset = SPEED_SWEEP - advisory.fraction * SPEED_SWEEP
+
+  return (
+    <div className={cn("flex items-center gap-3", className)}>
+      <div className="relative shrink-0">
+        <svg
+          width="64"
+          height="64"
+          viewBox="0 0 64 64"
+          role="img"
+          aria-label={
+            advisory.speedKmh == null
+              ? "Speed unavailable on this device"
+              : `Travelling at ${Math.round(advisory.speedKmh)} kilometres per hour`
+          }
+          // Rotated so the dial opens at the bottom.
+          style={{ transform: "rotate(135deg)" }}
+        >
+          <circle
+            cx="32"
+            cy="32"
+            r={SPEED_RADIUS}
+            fill="none"
+            strokeWidth="6"
+            strokeLinecap="round"
+            className="stroke-muted/40"
+            strokeDasharray={`${SPEED_SWEEP} ${SPEED_TRACK}`}
+          />
+          <circle
+            cx="32"
+            cy="32"
+            r={SPEED_RADIUS}
+            fill="none"
+            strokeWidth="6"
+            strokeLinecap="round"
+            stroke={SPEED_ARC_STROKE[advisory.level]}
+            strokeDasharray={`${SPEED_SWEEP} ${SPEED_TRACK}`}
+            strokeDashoffset={offset}
+            style={{
+              transition: "stroke-dashoffset 500ms cubic-bezier(0.22,1,0.36,1), stroke 300ms",
+            }}
+          />
+        </svg>
+
+        <span className="absolute inset-0 flex flex-col items-center justify-center">
+          <span
+            className={cn(
+              "font-mono text-base font-semibold leading-none tabular-nums",
+              SPEED_TONE[advisory.level],
+            )}
+          >
+            {advisory.speedKmh == null ? "—" : Math.round(advisory.speedKmh)}
+          </span>
+          <span className="mt-0.5 text-[0.5rem] uppercase tracking-wide text-muted-foreground">
+            km/h
+          </span>
+        </span>
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <p className="text-[0.62rem] uppercase tracking-wide text-muted-foreground">
+          Speed
+          {travelMode && (
+            <span
+              className="ml-1 normal-case"
+              title="SHEild receives no posted speed limits. The dial is scaled to what this travel mode normally sustains."
+            >
+              · scaled to {travelMode}
+            </span>
+          )}
+        </p>
+        <p className={cn("text-sm font-semibold tracking-tight", SPEED_TONE[advisory.level])}>
+          {advisory.label}
+        </p>
+
+        {advisory.warning && (
+          <p
+            role="status"
+            className="mt-1 flex items-start gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[0.65rem] leading-snug text-rose-200"
+          >
+            <Gauge className="mt-px size-3 shrink-0" />
+            {advisory.warning}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+})
+
+// ==========================================
+// Rerouting
+// ==========================================
+
+/**
+ * The state of automatic rerouting after a deviation.
+ *
+ * A reroute is client-side only: nothing is written back to the Journey, so the
+ * record a guardian is watching is never rewritten. The banner says so, because
+ * a traveller following a recalculated line should know the safety score on
+ * this screen was measured against the original one.
+ */
+export function RerouteBanner({
+  status,
+  error,
+  count,
+  autoAvailable,
+  onReroute,
+  onDismiss,
+}: {
+  status: RerouteStatus
+  error: string
+  count: number
+  autoAvailable: boolean
+  onReroute: () => void
+  onDismiss: () => void
+}) {
+  if (status === "idle") return null
+
+  const tone =
+    status === "rerouted"
+      ? "border-emerald-500/45 bg-[#0f2320]/95 text-emerald-200"
+      : status === "failed" || status === "unavailable"
+        ? "border-rose-500/45 bg-[#2a0f18]/95 text-rose-200"
+        : "border-amber-400/50 bg-[#241c0d]/95 text-amber-100"
+
+  const title =
+    status === "confirming"
+      ? "Checking whether you've really left the route…"
+      : status === "rerouting"
+        ? "Recalculating your route…"
+        : status === "rerouted"
+          ? `Rerouted from your current position${count > 1 ? ` (${count} times)` : ""}`
+          : status === "unavailable"
+            ? "Rerouting unavailable"
+            : "Couldn't recalculate the route"
+
+  const detail =
+    status === "confirming"
+      ? "One stray GPS fix shouldn't change your route, so SHEild waits to be sure."
+      : status === "rerouting"
+        ? "Asking for directions from where you are now."
+        : status === "rerouted"
+          ? "Navigation is following the new route. Your journey record and its safety score still refer to the original one."
+          : error || "Try again, or head back to the planned route."
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={cn(
+        "flex items-start gap-3 rounded-2xl border px-4 py-3 shadow-[0_18px_45px_-18px_rgba(0,0,0,0.9)] backdrop-blur-2xl",
+        tone,
+      )}
+    >
+      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.08]">
+        {status === "rerouting" || status === "confirming" ? (
+          <RefreshCw className="size-4 animate-spin" />
+        ) : status === "rerouted" ? (
+          <Navigation className="size-4" />
+        ) : (
+          <TrafficCone className="size-4" />
+        )}
+      </span>
+
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold tracking-tight">{title}</p>
+        <p className="mt-0.5 text-xs leading-relaxed opacity-85">{detail}</p>
+
+        {!autoAvailable && status !== "rerouting" && (
+          <p className="mt-1 text-[0.65rem] leading-relaxed opacity-70">
+            Automatic rerouting has reached its limit for this journey. You can
+            still ask for one.
+          </p>
+        )}
+      </div>
+
+      <div className="flex shrink-0 flex-col gap-1.5">
+        {(status === "failed" ||
+          status === "confirming" ||
+          status === "rerouted") && (
+          <button
+            type="button"
+            onClick={onReroute}
+            className="rounded-lg border border-current/40 px-2.5 py-1 text-[0.7rem] font-medium transition-colors hover:bg-white/[0.1]"
+          >
+            {status === "rerouted" ? "Redo" : "Reroute now"}
+          </button>
+        )}
+
+        {status === "rerouted" && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="rounded-lg px-2.5 py-1 text-[0.7rem] font-medium opacity-75 transition-opacity hover:opacity-100"
+          >
+            Original
+          </button>
+        )}
+      </div>
     </div>
   )
 }

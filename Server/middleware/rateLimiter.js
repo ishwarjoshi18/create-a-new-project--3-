@@ -85,12 +85,43 @@ const journeyStartLimiter = build({
     message: "Too many journeys started. Please wait a few minutes."
 });
 
+// Rerouting. A Directions call with alternatives is the most expensive Maps
+// request the app makes, and it fires from a GPS loop rather than a button, so
+// it gets its own budget rather than sharing the geocoding one. The client
+// additionally holds a cooldown between reroutes; this is the backstop for a
+// client that stops honouring it.
+const directionsLimiter = build({
+    windowMs: 10 * MINUTE,
+    max: 15,
+    message: "Too many route recalculations. Please wait a few minutes."
+});
+
 // The LLM providers bill per call and are slow enough to be a denial-of-service
 // vector on their own.
 const aiLimiter = build({
     windowMs: 1 * MINUTE,
     max: 20,
     message: "Too many AI requests. Please wait a moment."
+});
+
+// Incident reports are public-facing content on a shared map, and anonymous
+// ones carry no visible author to shame. A flood would poison the map for
+// everyone, so filing is capped well above genuine use — nobody legitimately
+// reports twelve hazards in ten minutes.
+const incidentReportLimiter = build({
+    windowMs: 10 * MINUTE,
+    max: 12,
+    message: "Too many incident reports. Please wait a few minutes."
+});
+
+// Uploads are the most expensive request this API accepts: each one buffers
+// up to 16 MB, hashes it, sniffs it and writes it to storage. Throttled well
+// above genuine use — four attachments per report, a handful of reports — but
+// far below what it takes to exhaust memory or fill a disk.
+const uploadLimiter = build({
+    windowMs: 10 * MINUTE,
+    max: 30,
+    message: "Too many uploads. Please wait a few minutes."
 });
 
 // ==========================================
@@ -111,7 +142,10 @@ module.exports = {
     loginLimiter,
     signupLimiter,
     mapsLimiter,
+    directionsLimiter,
     journeyStartLimiter,
     aiLimiter,
+    incidentReportLimiter,
+    uploadLimiter,
     RATE_LIMIT_DISABLED: DISABLED
 };

@@ -25,6 +25,7 @@ import { useToast } from "@/components/sheild/toast"
 import { api, toErrorMessage } from "@/lib/api"
 import { normalizePhone } from "@/lib/utils"
 import { useAsync, useRequireAuth } from "@/lib/hooks"
+import { useTranslation } from "@/src/i18n/useTranslation"
 import { RELATIONS, type Guardian } from "@/lib/types"
 
 type FormState = {
@@ -43,6 +44,7 @@ const EMPTY_FORM: FormState = {
 
 export default function GuardiansPage() {
   const navigate = useNavigate()
+  const { t } = useTranslation()
   const { user, ready } = useRequireAuth()
   const toast = useToast()
 
@@ -99,15 +101,15 @@ export default function GuardiansPage() {
 
     // Client-side checks mirror the backend so users get instant feedback.
     if (guardianName.length < 2) {
-      setFormError("Please enter the guardian's full name.")
+      setFormError(t("guardian.enterGuardianName"))
       return
     }
     if (!/^\d{10}$/.test(phone)) {
-      setFormError("Phone number must be exactly 10 digits.")
+      setFormError(t("guardian.phone10Digits"))
       return
     }
     if (email && !email.includes("@")) {
-      setFormError("Please enter a valid email address, or leave it blank.")
+      setFormError(t("guardian.invalidEmailOrBlank"))
       return
     }
 
@@ -120,7 +122,7 @@ export default function GuardiansPage() {
           email,
           relation: form.relation,
         })
-        toast.success(`${guardianName} updated`)
+        toast.success(t("guardian.guardianUpdated", { name: guardianName }))
       } else {
         await api.addGuardian({
           guardianName,
@@ -128,7 +130,7 @@ export default function GuardiansPage() {
           email: email || undefined,
           relation: form.relation,
         })
-        toast.success(`${guardianName} added to your circle`)
+        toast.success(t("guardian.guardianAdded", { name: guardianName }))
       }
       closeForm()
       await reload()
@@ -143,7 +145,7 @@ export default function GuardiansPage() {
     setRemovingId(guardian._id)
     try {
       await api.deleteGuardian(guardian._id)
-      toast.success(`${guardian.guardianName} removed`)
+      toast.success(t("guardian.guardianRemoved", { name: guardian.guardianName }))
       setConfirmId(null)
       await reload()
     } catch (err) {
@@ -157,8 +159,8 @@ export default function GuardiansPage() {
 
   return (
     <AppPage
-      title="Guardian Circle"
-      subtitle="The trusted people who are alerted when you need help."
+      title={t("guardian.title")}
+      subtitle={t("guardian.subtitle")}
       icon={<Users className="size-6 text-secondary" />}
     >
       {/* Circle summary */}
@@ -168,19 +170,14 @@ export default function GuardiansPage() {
         </span>
         <div className="min-w-0 flex-1">
           <p className="font-medium tracking-tight">
-            {guardians.length} of {maxGuardians} guardians
+            {t("guardian.countOfMax", { count: guardians.length, max: maxGuardians })}
           </p>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            Share your SHEild ID
-            {user?.sheildId ? (
-              <>
-                {" "}
-                <span className="font-mono font-medium text-secondary">
-                  {user.sheildId}
-                </span>
-              </>
-            ) : null}{" "}
-            so guardians can register their own account and watch your journeys.
+            {/* The SHEild ID is interpolated so Hindi word order stays correct;
+                the ID itself is never translated. */}
+            {user?.sheildId
+              ? t("guardian.shareIdWith", { id: user.sheildId })
+              : t("guardian.shareIdPlain")}
           </p>
         </div>
       </div>
@@ -199,8 +196,8 @@ export default function GuardiansPage() {
       ) : guardians.length === 0 && !showForm ? (
         <EmptyState
           icon={<Users className="size-5 text-secondary" />}
-          title="No guardians yet"
-          desc="Add the people you trust most. They'll be alerted with your live location whenever you need help."
+          title={t("guardian.noGuardiansTitle")}
+          desc={t("guardian.noGuardiansDesc")}
         />
       ) : (
         <div className="space-y-3">
@@ -220,7 +217,7 @@ export default function GuardiansPage() {
                       {g.isRegistered && (
                         <BadgeCheck
                           className="size-3.5 shrink-0 text-secondary"
-                          aria-label="Registered guardian"
+                          aria-label={t("guardian.registeredGuardian")}
                         />
                       )}
                     </p>
@@ -246,7 +243,7 @@ export default function GuardiansPage() {
                     type="button"
                     onClick={() => openEdit(g)}
                     disabled={!!removingId}
-                    aria-label={`Edit ${g.guardianName}`}
+                    aria-label={t("guardian.editAria", { name: g.guardianName })}
                     className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary/10 hover:text-secondary disabled:opacity-50"
                   >
                     <Pencil className="size-4" />
@@ -255,7 +252,7 @@ export default function GuardiansPage() {
                     type="button"
                     onClick={() => setConfirmId(confirmId === g._id ? null : g._id)}
                     disabled={!!removingId}
-                    aria-label={`Remove ${g.guardianName}`}
+                    aria-label={t("guardian.removeAria", { name: g.guardianName })}
                     className="flex size-9 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary/10 hover:text-secondary disabled:opacity-50"
                   >
                     <Trash2 className="size-4" />
@@ -267,7 +264,7 @@ export default function GuardiansPage() {
               {confirmId === g._id && (
                 <div className="mt-3 flex animate-pop-in flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/10 p-3">
                   <p className="text-sm text-foreground">
-                    Remove {g.guardianName} from your circle?
+                    {t("guardian.removeConfirm", { name: g.guardianName })}
                   </p>
                   <div className="flex gap-2">
                     <button
@@ -276,7 +273,7 @@ export default function GuardiansPage() {
                       disabled={removingId === g._id}
                       className="rounded-lg border border-border bg-input/30 px-3 py-1.5 text-xs font-medium transition-colors hover:bg-input/50 disabled:opacity-60"
                     >
-                      Cancel
+                      {t("common.cancel")}
                     </button>
                     <button
                       type="button"
@@ -287,7 +284,7 @@ export default function GuardiansPage() {
                       {removingId === g._id && (
                         <span className="size-3 animate-spin rounded-full border-2 border-primary-foreground/40 border-t-primary-foreground" />
                       )}
-                      Remove
+                      {t("guardian.remove")}
                     </button>
                   </div>
                 </div>
@@ -306,12 +303,11 @@ export default function GuardiansPage() {
             className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-secondary/40 bg-secondary/5 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary/10 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="size-4 text-secondary" />
-            Add Guardian
+            {t("guardian.addGuardian")}
           </button>
           {isFull && (
             <p className="mt-2 text-center text-xs text-muted-foreground">
-              Your circle is full ({maxGuardians} maximum). Remove someone to add
-              a new guardian.
+              {t("guardian.circleFull", { max: maxGuardians })}
             </p>
           )}
         </>
@@ -325,12 +321,12 @@ export default function GuardiansPage() {
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-2 font-semibold tracking-tight">
               <UserPlus className="size-4 text-secondary" />
-              {editing ? "Edit guardian" : "New guardian"}
+              {editing ? t("guardian.editGuardianTitle") : t("guardian.newGuardian")}
             </h3>
             <button
               type="button"
               onClick={closeForm}
-              aria-label="Close form"
+              aria-label={t("guardian.closeForm")}
               className="flex size-8 items-center justify-center rounded-full border border-border text-muted-foreground transition-colors hover:bg-input/50 hover:text-foreground"
             >
               <X className="size-4" />
@@ -339,16 +335,16 @@ export default function GuardiansPage() {
 
           <div className="mt-4 space-y-4">
             <Field
-              label="Full name"
+              label={t("auth.fullName")}
               value={form.guardianName}
               onChange={(v) => setForm((f) => ({ ...f, guardianName: v }))}
-              placeholder="e.g. Riya Kapoor"
+              placeholder={t("guardian.namePlaceholder")}
               disabled={saving}
             />
 
             <label className="block">
               <span className="mb-1.5 block text-sm font-medium text-foreground">
-                Relationship
+                {t("guardian.relationship")}
               </span>
               <select
                 value={form.relation}
@@ -367,7 +363,7 @@ export default function GuardiansPage() {
             </label>
 
             <Field
-              label="Phone number"
+              label={t("auth.phoneNumber")}
               value={form.phone}
               onChange={(v) => setForm((f) => ({ ...f, phone: v }))}
               placeholder="9876543210"
@@ -375,7 +371,7 @@ export default function GuardiansPage() {
               inputMode="tel"
             />
             <Field
-              label="Email (optional)"
+              label={t("guardian.emailOptional")}
               value={form.email}
               onChange={(v) => setForm((f) => ({ ...f, email: v }))}
               placeholder="riya@example.com"
@@ -397,7 +393,7 @@ export default function GuardiansPage() {
               disabled={saving}
               className="flex-1 rounded-xl border border-border bg-input/30 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-input/50 disabled:opacity-60"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="submit"
@@ -410,10 +406,10 @@ export default function GuardiansPage() {
                 <Check className="size-4" />
               )}
               {saving
-                ? "Saving…"
+                ? t("guardian.saving")
                 : editing
-                  ? "Save Changes"
-                  : "Save Guardian"}
+                  ? t("guardian.saveChanges")
+                  : t("guardian.saveGuardian")}
             </button>
           </div>
         </form>
@@ -424,7 +420,7 @@ export default function GuardiansPage() {
         onClick={() => navigate("/dashboard")}
         className="mt-6 w-full rounded-xl border border-secondary/40 bg-secondary/5 px-5 py-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary/15"
       >
-        Return to Dashboard
+        {t("guardian.returnToDashboard")}
       </button>
     </AppPage>
   )

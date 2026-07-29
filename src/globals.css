@@ -185,6 +185,33 @@
   animation: pop-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Route draw-on.
+   Leaflet renders polylines as SVG paths, so the selected route can be drawn
+   with the same dash-offset trick as the check mark. GPU-friendly (stroke
+   properties only, no layout), which is what keeps the map at 60 FPS while
+   several routes are on screen. Google Maps renders to canvas and ignores
+   this, so it degrades to an instant redraw there. */
+@keyframes route-draw {
+  from {
+    stroke-dashoffset: var(--route-length, 2000);
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.route-draw {
+  stroke-dasharray: var(--route-length, 2000);
+  animation: route-draw 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-draw {
+    stroke-dasharray: none;
+    animation: none;
+  }
+}
+
 .check-path {
   stroke-dasharray: 48;
   stroke-dashoffset: 48;
@@ -196,6 +223,49 @@
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   border: 1px solid rgba(192, 132, 252, 0.14);
+}
+
+/* ==========================================
+   Loading skeletons
+   ========================================== */
+
+/* A travelling highlight rather than a whole-block opacity pulse.
+   `animate-pulse` fades the entire element in and out, which on a glass
+   surface fades the border with it and makes the layout look like it is
+   breathing. This moves a single gradient band across a static box, so the
+   placeholder keeps the exact footprint of the content it stands in for —
+   which is what stops the page shifting when the data lands.
+
+   Composited from `background-position` only: no layout, no paint of anything
+   underneath, so a screen full of skeletons stays at 60 FPS. */
+@keyframes shimmer-sweep {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.shimmer {
+  background-image: linear-gradient(
+    100deg,
+    transparent 20%,
+    rgba(192, 132, 252, 0.13) 40%,
+    rgba(192, 132, 252, 0.13) 60%,
+    transparent 80%
+  );
+  background-size: 200% 100%;
+  background-repeat: no-repeat;
+  animation: shimmer-sweep 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+    background-image: none;
+    background-color: rgba(192, 132, 252, 0.08);
+  }
 }
 
 /* ==========================================
