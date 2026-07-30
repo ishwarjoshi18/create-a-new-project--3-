@@ -185,6 +185,46 @@
   animation: pop-in 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Journey notification banner: slides down from the top edge it is anchored
+   to and slides back up on the way out, rather than popping in place — it
+   reads as a banner entering/leaving the top of the screen, not a dialog. */
+@keyframes slide-fade-in {
+  from {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes slide-fade-out {
+  from {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(-10px);
+    opacity: 0;
+  }
+}
+
+.animate-slide-fade-in {
+  animation: slide-fade-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-fade-out {
+  animation: slide-fade-out 0.2s cubic-bezier(0.4, 0, 1, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-fade-in,
+  .animate-slide-fade-out {
+    animation: none;
+  }
+}
+
 /* Route draw-on.
    Leaflet renders polylines as SVG paths, so the selected route can be drawn
    with the same dash-offset trick as the check mark. GPU-friendly (stroke

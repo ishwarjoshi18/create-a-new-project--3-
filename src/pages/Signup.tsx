@@ -48,6 +48,12 @@ export default function SignUpPage() {
     const fullName = name.trim()
     const cleanEmail = email.trim().toLowerCase()
     const cleanPhone = normalizePhone(phone)
+    // Leading/trailing spaces are never part of the password: trimming here
+    // means a stray space typed on a phone keyboard can't turn a correct
+    // password into a "wrong" one, and two accidental spaces don't count
+    // toward the minimum length.
+    const trimmedPassword = password.trim()
+    const trimmedConfirm = confirm.trim()
 
     if (fullName.length < 2) {
       setError(t("auth.enterFullName"))
@@ -61,12 +67,16 @@ export default function SignUpPage() {
       setError(t("auth.invalidPhone10"))
       return
     }
+    if (!trimmedPassword) {
+      setError(t("auth.passwordNoSpaces"))
+      return
+    }
     // Matches the backend minimum so we fail fast instead of round-tripping.
-    if (password.length < 8) {
+    if (trimmedPassword.length < 8) {
       setError(t("auth.passwordMin8"))
       return
     }
-    if (password !== confirm) {
+    if (trimmedPassword !== trimmedConfirm) {
       setError(t("auth.passwordsNoMatch"))
       return
     }
@@ -76,7 +86,7 @@ export default function SignUpPage() {
       fullName,
       email: cleanEmail,
       phone: cleanPhone,
-      password,
+      password: trimmedPassword,
     })
   }
 
@@ -237,6 +247,7 @@ export default function SignUpPage() {
               type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
+              onBlur={() => setPassword((v) => v.trim())}
               placeholder={t("auth.createPasswordPlaceholder")}
               autoComplete="new-password"
               className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"
@@ -251,6 +262,7 @@ export default function SignUpPage() {
               type={showPassword ? "text" : "password"}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
+              onBlur={() => setConfirm((v) => v.trim())}
               placeholder={t("auth.confirmPasswordPlaceholder")}
               autoComplete="new-password"
               className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"

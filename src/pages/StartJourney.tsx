@@ -65,14 +65,17 @@ import type {
 // straight line and returns no geometry at all.
 type Stage = "form" | "analyzing" | "analyzed" | "finding" | "routes"
 
-const TRAVEL_MODE_OPTIONS: { mode: TravelMode; icon: React.ReactNode }[] = [
+const TRAVEL_MODE_OPTIONS: { mode: TravelMode; icon: React.ReactNode; badge?: string }[] = [
   { mode: "Walk", icon: <Footprints className="size-4" /> },
   { mode: "Bike", icon: <Bike className="size-4" /> },
   { mode: "Car", icon: <Car className="size-4" /> },
   { mode: "Cab", icon: <CarTaxiFront className="size-4" /> },
   { mode: "Auto", icon: <CarFront className="size-4" /> },
   { mode: "Bus", icon: <Bus className="size-4" /> },
-  { mode: "Metro", icon: <TrainFront className="size-4" /> },
+  // Metro has no exact-distance data source yet (unlike the other modes,
+  // whose distance comes from the Directions API) — flagged here rather than
+  // hidden, since the mode is still selectable.
+  { mode: "Metro", icon: <TrainFront className="size-4" />, badge: "Coming soon" },
 ]
 
 export default function JourneyPage() {
@@ -397,8 +400,13 @@ export default function JourneyPage() {
                     <span className="mb-1.5 block text-sm font-medium text-foreground">
                       Travel mode
                     </span>
-                    <div className="grid grid-cols-4 gap-2 sm:grid-cols-7 lg:grid-cols-4">
-                      {TRAVEL_MODE_OPTIONS.map(({ mode, icon }) => (
+                    {/* Held at 4 columns across every breakpoint: the 7-column
+                        middle state this used to switch to gave Metro's badge
+                        too little width to sit on one line, growing that row
+                        tall enough to run into the fixed AI-assistant button
+                        at some viewport heights. */}
+                    <div className="grid grid-cols-4 gap-2">
+                      {TRAVEL_MODE_OPTIONS.map(({ mode, icon, badge }) => (
                         <button
                           key={mode}
                           type="button"
@@ -411,7 +419,14 @@ export default function JourneyPage() {
                           }`}
                         >
                           {icon}
-                          {mode}
+                          <span className="flex flex-wrap items-center justify-center gap-1">
+                            {mode}
+                            {badge && (
+                              <span className="rounded-full bg-foreground/10 px-1.5 py-0.5 text-[0.55rem] font-medium leading-none text-muted-foreground">
+                                {badge}
+                              </span>
+                            )}
+                          </span>
                         </button>
                       ))}
                     </div>

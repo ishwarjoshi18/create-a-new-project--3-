@@ -510,6 +510,10 @@ export default function LiveTrackingPage() {
   const [arrivalShown, setArrivalShown] = useState(false)
   const [arrivalOpen, setArrivalOpen] = useState(false)
   const mapControls = useRef<MapControls | null>(null)
+  // True while the reroute banner is actually on screen (a few seconds after
+  // each status change) — used to hold the notification queue back so the two
+  // never occupy the same spot at once.
+  const [rerouteBannerActive, setRerouteBannerActive] = useState(false)
 
   // Live sensors. The geolocation watch reuses the permission tracking already
   // holds, so this adds no second prompt.
@@ -1141,6 +1145,15 @@ export default function LiveTrackingPage() {
     })
   }, [journeyId, journey?.destination?.address, broadcast])
 
+  // Frees the "journey started" once-guard when this screen is left, so the
+  // next journey — started fresh after this one ends, in the same tab — gets
+  // its own toast too. Every other once-guarded notification here resets when
+  // its condition clears (back on route, battery recovered, etc); this is the
+  // equivalent for "a journey is now active" clearing when this one isn't.
+  useEffect(() => {
+    return () => resetOnce("journey-started")
+  }, [])
+
   useEffect(() => {
     if (nav.offRoute) {
       broadcast("off-route", {
@@ -1493,7 +1506,6 @@ export default function LiveTrackingPage() {
   return (
     <div className="relative isolate min-h-screen overflow-x-hidden bg-background">
       <Sidebar />
-      <NotificationCenter topOffset="top-20 lg:top-24" />
 
       <main id="main" tabIndex={-1} className={`px-4 pb-4 pt-20 sm:px-6 lg:pt-8 ${SIDEBAR_WIDTH_CLASS}`}>
         <div className="mx-auto max-w-7xl">
@@ -1591,10 +1603,13 @@ export default function LiveTrackingPage() {
                 />
 
                 {/* Maneuver banner. Real Directions steps when the route has
-                    them; the geometry-derived banner otherwise. The reroute
-                    banner sits under it, so the instruction stays the top line
-                    even while a route is being recalculated. */}
-                <div className="pointer-events-none absolute inset-x-3 top-3 z-[500] space-y-2">
+                    them; the geometry-derived banner otherwise. Below it, one
+                    slot at a time: the reroute banner when there's something
+                    to say about the route, the notification queue otherwise —
+                    they never compete for the same space. Right margin is
+                    widened past inset-x-3 so nothing here runs under the map
+                    control cluster anchored at the same top-right corner. */}
+                <div className="pointer-events-none absolute left-3 right-16 top-3 z-[500] space-y-2">
                   {stepInstruction && !nav.offRoute ? (
                     <StepBanner
                       instruction={stepInstruction}
@@ -1618,8 +1633,11 @@ export default function LiveTrackingPage() {
                       autoAvailable={reroute.autoAvailable}
                       onReroute={reroute.reroute}
                       onDismiss={reroute.dismiss}
+                      onActiveChange={setRerouteBannerActive}
                     />
                   </div>
+
+                  <NotificationCenter embedded paused={rerouteBannerActive} />
                 </div>
 
                 <MapControlCluster

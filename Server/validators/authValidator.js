@@ -1,13 +1,12 @@
 const ApiError = require("../utils/ApiError");
 
 const {
-    MIN_PASSWORD_LENGTH,
     isEmail,
     isPhone,
-    isNonEmptyString,
     requireFields,
     normalizeEmail,
-    normalizeText
+    normalizeText,
+    validatePassword
 } = require("./rules");
 
 // ==========================================
@@ -21,14 +20,13 @@ const validateSignup = (body) => {
 
     requireFields(
         body,
-        ["fullName", "email", "phone", "password"],
+        ["fullName", "email", "phone"],
         "All fields are required"
     );
 
     const fullName = normalizeText(body.fullName);
     const email = normalizeEmail(body.email);
     const phone = normalizeText(body.phone);
-    const { password } = body;
 
     if (!isEmail(email)) {
         throw ApiError.badRequest("Invalid email address");
@@ -38,11 +36,7 @@ const validateSignup = (body) => {
         throw ApiError.badRequest("Phone number must contain exactly 10 digits");
     }
 
-    if (!isNonEmptyString(password) || password.length < MIN_PASSWORD_LENGTH) {
-        throw ApiError.badRequest(
-            `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
-        );
-    }
+    const password = validatePassword(body.password, { requireMinLength: true });
 
     return { fullName, email, phone, password };
 };
@@ -55,13 +49,13 @@ const validateLogin = (body) => {
 
     requireFields(
         body,
-        ["email", "password"],
-        "Email and Password are required"
+        ["email"],
+        "Email is required"
     );
 
     return {
         email: normalizeEmail(body.email),
-        password: body.password
+        password: validatePassword(body.password)
     };
 };
 

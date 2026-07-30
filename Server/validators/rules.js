@@ -63,6 +63,36 @@ const normalizeEmail = (value) =>
 const normalizeText = (value) =>
     isNonEmptyString(value) ? value.trim() : "";
 
+// A leading/trailing space is an easy mistake (autocorrect, a copy-paste, a
+// phone keyboard) and, left in, silently becomes part of the credential —
+// hashed on signup, compared on login — so it is stripped before any check.
+const normalizePassword = (value) =>
+    typeof value === "string" ? value.trim() : "";
+
+// `requireMinLength` is skipped for login: a password created under a past
+// (or future) minimum must still be able to sign in, so login only rejects
+// a missing or whitespace-only value.
+const validatePassword = (rawValue, { requireMinLength = false } = {}) => {
+
+    if (typeof rawValue !== "string" || rawValue.length === 0) {
+        throw ApiError.badRequest("Password is required");
+    }
+
+    const password = normalizePassword(rawValue);
+
+    if (!password) {
+        throw ApiError.badRequest("Password cannot be empty or contain only spaces");
+    }
+
+    if (requireMinLength && password.length < MIN_PASSWORD_LENGTH) {
+        throw ApiError.badRequest(
+            `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
+        );
+    }
+
+    return password;
+};
+
 module.exports = {
     MIN_PASSWORD_LENGTH,
     isNonEmptyString,
@@ -72,5 +102,7 @@ module.exports = {
     isValidLocation,
     requireFields,
     normalizeEmail,
-    normalizeText
+    normalizeText,
+    normalizePassword,
+    validatePassword
 };

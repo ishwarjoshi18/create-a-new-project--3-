@@ -447,9 +447,16 @@ export const UpcomingJourneyCard = memo(function UpcomingJourneyCard({
     : null
   const late = expected ? Date.now() > expected.getTime() : false
 
+  // Reflects whatever travel mode the user actually picked when starting this
+  // journey ("Walk" reads as "Walking" here so the title reads naturally).
+  // A journey created before travelMode existed has none — the title then
+  // falls back to its original, un-suffixed form.
+  const travelLabel =
+    journey.travelMode === "Walk" ? "Walking" : journey.travelMode
+
   return (
     <DashboardCard
-      title="Journey in progress"
+      title={travelLabel ? `Journey in progress (By ${travelLabel})` : "Journey in progress"}
       icon={<Clock className="size-4" />}
       action={{ label: "Track", href: "/live-tracking" }}
     >

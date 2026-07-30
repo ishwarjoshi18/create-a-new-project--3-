@@ -3,13 +3,12 @@ const ApiError = require("../utils/ApiError");
 const { RELATIONS } = require("../constants/guardian");
 
 const {
-    MIN_PASSWORD_LENGTH,
     isEmail,
     isPhone,
-    isNonEmptyString,
     requireFields,
     normalizeEmail,
-    normalizeText
+    normalizeText,
+    validatePassword
 } = require("./rules");
 
 // ==========================================
@@ -23,7 +22,7 @@ const validateGuardianSignup = (body) => {
 
     requireFields(
         body,
-        ["sheildId", "guardianName", "phone", "password", "relation"],
+        ["sheildId", "guardianName", "phone", "relation"],
         "All required fields must be provided"
     );
 
@@ -32,7 +31,6 @@ const validateGuardianSignup = (body) => {
     const phone = normalizeText(body.phone);
     const relation = normalizeText(body.relation);
     const email = normalizeEmail(body.email);
-    const { password } = body;
 
     if (!isPhone(phone)) {
         throw ApiError.badRequest("Phone number must contain exactly 10 digits");
@@ -42,11 +40,7 @@ const validateGuardianSignup = (body) => {
         throw ApiError.badRequest("Invalid email address");
     }
 
-    if (!isNonEmptyString(password) || password.length < MIN_PASSWORD_LENGTH) {
-        throw ApiError.badRequest(
-            `Password must be at least ${MIN_PASSWORD_LENGTH} characters`
-        );
-    }
+    const password = validatePassword(body.password, { requireMinLength: true });
 
     return { sheildId, guardianName, phone, email, password, relation };
 };
@@ -59,13 +53,13 @@ const validateGuardianLogin = (body) => {
 
     requireFields(
         body,
-        ["phone", "password"],
-        "Phone and Password are required"
+        ["phone"],
+        "Phone is required"
     );
 
     return {
         phone: normalizeText(body.phone),
-        password: body.password
+        password: validatePassword(body.password)
     };
 };
 

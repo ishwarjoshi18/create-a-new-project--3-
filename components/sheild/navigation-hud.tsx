@@ -8,7 +8,7 @@
 // is untouched — it is still what renders when a journey has no step data
 // (recorded before this build, or created while Maps billing was off).
 
-import { memo, useEffect, useMemo, useState } from "react"
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUp,
   CornerUpLeft,
@@ -441,6 +441,12 @@ export const SpeedGauge = memo(function SpeedGauge({
 // Rerouting
 // ==========================================
 
+// A reroute status is shown for a few seconds like any other informational
+// notification, then fades — the underlying status itself (which route is
+// actually being navigated) is untouched and can stay "rerouted" far longer.
+const REROUTE_HOLD_MS = 3500
+const REROUTE_EXIT_MS = 220
+
 /**
  * The state of automatic rerouting after a deviation.
  *
@@ -456,6 +462,7 @@ export function RerouteBanner({
   autoAvailable,
   onReroute,
   onDismiss,
+  onActiveChange,
 }: {
   status: RerouteStatus
   error: string
@@ -463,49 +470,90 @@ export function RerouteBanner({
   autoAvailable: boolean
   onReroute: () => void
   onDismiss: () => void
+  // Reports whether this banner currently occupies its slot on screen, so a
+  // caller sharing that slot with something else (Live Tracking's own
+  // notification queue) knows when it is free again — status itself can stay
+  // "rerouted" long after the banner has had its moment on screen.
+  onActiveChange?: (active: boolean) => void
 }) {
-  if (status === "idle") return null
+  const [phase, setPhase] = useState<"hidden" | "visible" | "leaving">("hidden")
+
+  // The last non-idle snapshot, so the exit animation still has real content
+  // to show instead of nothing while it fades.
+  const shownRef = useRef({ status, error, count, autoAvailable })
+  if (status !== "idle") shownRef.current = { status, error, count, autoAvailable }
+
+  useEffect(() => {
+    if (status === "idle") {
+      setPhase((p) => (p === "hidden" ? p : "leaving"))
+      return
+    }
+    // A fresh status — even the same kind occurring again — earns its own
+    // few seconds on screen, the same as any other notification.
+    setPhase("visible")
+    const id = setTimeout(() => setPhase("leaving"), REROUTE_HOLD_MS)
+    return () => clearTimeout(id)
+  }, [status])
+
+  useEffect(() => {
+    if (phase !== "leaving") return
+    const id = setTimeout(() => setPhase("hidden"), REROUTE_EXIT_MS)
+    return () => clearTimeout(id)
+  }, [phase])
+
+  // Layout effect, not a regular one: this needs to reach the parent (which
+  // pauses the notification queue) in the same pre-paint pass as the phase
+  // change above, or there is a one-frame window where this banner and a
+  // queued toast are both on screen.
+  useLayoutEffect(() => {
+    onActiveChange?.(phase !== "hidden")
+  }, [phase, onActiveChange])
+
+  if (phase === "hidden") return null
+
+  const shown = shownRef.current
 
   const tone =
-    status === "rerouted"
+    shown.status === "rerouted"
       ? "border-emerald-500/45 bg-[#0f2320]/95 text-emerald-200"
-      : status === "failed" || status === "unavailable"
+      : shown.status === "failed" || shown.status === "unavailable"
         ? "border-rose-500/45 bg-[#2a0f18]/95 text-rose-200"
         : "border-amber-400/50 bg-[#241c0d]/95 text-amber-100"
 
   const title =
-    status === "confirming"
+    shown.status === "confirming"
       ? "Checking whether you've really left the route…"
-      : status === "rerouting"
+      : shown.status === "rerouting"
         ? "Recalculating your route…"
-        : status === "rerouted"
-          ? `Rerouted from your current position${count > 1 ? ` (${count} times)` : ""}`
-          : status === "unavailable"
+        : shown.status === "rerouted"
+          ? `Rerouted from your current position${shown.count > 1 ? ` (${shown.count} times)` : ""}`
+          : shown.status === "unavailable"
             ? "Rerouting unavailable"
             : "Couldn't recalculate the route"
 
   const detail =
-    status === "confirming"
+    shown.status === "confirming"
       ? "One stray GPS fix shouldn't change your route, so SHEild waits to be sure."
-      : status === "rerouting"
+      : shown.status === "rerouting"
         ? "Asking for directions from where you are now."
-        : status === "rerouted"
+        : shown.status === "rerouted"
           ? "Navigation is following the new route. Your journey record and its safety score still refer to the original one."
-          : error || "Try again, or head back to the planned route."
+          : shown.error || "Try again, or head back to the planned route."
 
   return (
     <div
       role="status"
       aria-live="polite"
       className={cn(
-        "flex items-start gap-3 rounded-2xl border px-4 py-3 shadow-[0_18px_45px_-18px_rgba(0,0,0,0.9)] backdrop-blur-2xl",
+        "flex w-full max-w-sm items-start gap-2.5 rounded-xl border px-3.5 py-2.5 shadow-[0_18px_45px_-18px_rgba(0,0,0,0.9)] backdrop-blur-2xl",
+        phase === "leaving" ? "animate-slide-fade-out" : "animate-slide-fade-in",
         tone,
       )}
     >
       <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-white/[0.08]">
-        {status === "rerouting" || status === "confirming" ? (
+        {shown.status === "rerouting" || shown.status === "confirming" ? (
           <RefreshCw className="size-4 animate-spin" />
-        ) : status === "rerouted" ? (
+        ) : shown.status === "rerouted" ? (
           <Navigation className="size-4" />
         ) : (
           <TrafficCone className="size-4" />
@@ -516,7 +564,7 @@ export function RerouteBanner({
         <p className="text-sm font-semibold tracking-tight">{title}</p>
         <p className="mt-0.5 text-xs leading-relaxed opacity-85">{detail}</p>
 
-        {!autoAvailable && status !== "rerouting" && (
+        {!shown.autoAvailable && shown.status !== "rerouting" && (
           <p className="mt-1 text-[0.65rem] leading-relaxed opacity-70">
             Automatic rerouting has reached its limit for this journey. You can
             still ask for one.
@@ -525,19 +573,19 @@ export function RerouteBanner({
       </div>
 
       <div className="flex shrink-0 flex-col gap-1.5">
-        {(status === "failed" ||
-          status === "confirming" ||
-          status === "rerouted") && (
+        {(shown.status === "failed" ||
+          shown.status === "confirming" ||
+          shown.status === "rerouted") && (
           <button
             type="button"
             onClick={onReroute}
             className="rounded-lg border border-current/40 px-2.5 py-1 text-[0.7rem] font-medium transition-colors hover:bg-white/[0.1]"
           >
-            {status === "rerouted" ? "Redo" : "Reroute now"}
+            {shown.status === "rerouted" ? "Redo" : "Reroute now"}
           </button>
         )}
 
-        {status === "rerouted" && (
+        {shown.status === "rerouted" && (
           <button
             type="button"
             onClick={onDismiss}

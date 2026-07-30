@@ -32,20 +32,28 @@ export default function LoginPage() {
     setError("")
 
     const email = contact.trim().toLowerCase()
+    // Leading/trailing spaces are never part of the password: trimming here
+    // means a stray space typed on a phone keyboard can't turn a correct
+    // password into a "wrong" one.
+    const trimmedPassword = password.trim()
 
     if (!email.includes("@") || email.length < 5) {
       setError(t("auth.invalidEmail"))
       return
     }
+    if (!trimmedPassword) {
+      setError(t("auth.passwordNoSpaces"))
+      return
+    }
     // Matches the backend's minimum so we fail fast instead of round-tripping.
-    if (password.length < 8) {
+    if (trimmedPassword.length < 8) {
       setError(t("auth.passwordMin8"))
       return
     }
 
     setLoading(true)
     try {
-      const { token, user } = await api.login({ email, password })
+      const { token, user } = await api.login({ email, password: trimmedPassword })
       setPending({ token, user })
       setLoading(false)
     } catch (err) {
@@ -121,6 +129,7 @@ export default function LoginPage() {
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onBlur={() => setPassword((v) => v.trim())}
                 placeholder={t("auth.passwordPlaceholder")}
                 autoComplete="current-password"
                 className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/60"

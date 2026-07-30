@@ -64,15 +64,19 @@ export default function SettingsPage() {
     if (stored === "midnight" || stored === "dark") setTheme(stored)
   }, [])
 
+  // Only ever called with "dark": Midnight isn't built yet and routes through
+  // notifyMidnightComingSoon below instead of here.
   function applyTheme(next: Theme) {
     setTheme(next)
     localStorage.setItem(THEME_KEY, next)
     document.documentElement.dataset.sheildTheme = next
-    toast.success(
-      t("settings.themeSaved", {
-        name: next === "dark" ? t("settings.themeAurora") : t("settings.themeMidnight"),
-      }),
-    )
+    toast.success(t("settings.themeSaved", { name: t("settings.themeAurora") }))
+  }
+
+  // Midnight is shown so people know it's on the way, but it isn't built yet:
+  // clicking it must not change the active theme, only say so.
+  function notifyMidnightComingSoon() {
+    toast.success(t("settings.midnightComingSoon"))
   }
 
   function applyLanguage(next: Language) {
@@ -193,10 +197,12 @@ export default function SettingsPage() {
               />
               <ThemeOption
                 active={theme === "midnight"}
-                onClick={() => applyTheme("midnight")}
+                onClick={notifyMidnightComingSoon}
                 name={t("settings.themeMidnight")}
                 desc={t("settings.themeMidnightDesc")}
                 swatch="linear-gradient(120deg,#1e2650,#0b1026)"
+                comingSoon
+                comingSoonLabel={t("common.comingSoon")}
               />
             </div>
             <p className="mt-3 text-xs text-muted-foreground">
@@ -452,22 +458,32 @@ function ThemeOption({
   name,
   desc,
   swatch,
+  comingSoon,
+  comingSoonLabel,
 }: {
   active: boolean
   onClick: () => void
   name: string
   desc: string
   swatch: string
+  // Rendered but not yet selectable: the click still fires (so the caller
+  // can explain why) but never counts as the chosen theme.
+  comingSoon?: boolean
+  comingSoonLabel?: string
 }) {
+  const selected = active && !comingSoon
+
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
         "flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all duration-200",
-        active
+        selected
           ? "border-secondary/60 bg-secondary/10 shadow-[0_0_24px_-10px_rgba(192,132,252,0.9)]"
-          : "border-border bg-input/25 hover:border-secondary/40",
+          : comingSoon
+            ? "border-border bg-input/25 opacity-75 cursor-not-allowed"
+            : "border-border bg-input/25 hover:border-secondary/40",
       )}
     >
       <span
@@ -476,10 +492,13 @@ function ThemeOption({
         aria-hidden="true"
       />
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium text-foreground">{name}</span>
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="block text-sm font-medium text-foreground">{name}</span>
+          {comingSoon && <SoonBadge label={comingSoonLabel} />}
+        </span>
         <span className="block text-xs text-muted-foreground">{desc}</span>
       </span>
-      {active && <Check className="size-4 shrink-0 text-secondary" />}
+      {selected && <Check className="size-4 shrink-0 text-secondary" />}
     </button>
   )
 }
