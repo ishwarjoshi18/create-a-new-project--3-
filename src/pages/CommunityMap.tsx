@@ -570,7 +570,10 @@ export default function CommunityMapPage() {
       {reporting && (
         <Suspense
           fallback={
-            <div className="fixed inset-0 z-[150] flex items-center justify-center bg-black/70 backdrop-blur-sm">
+            // Same z-index as the form itself (see incident-report-form.tsx):
+            // this placeholder must clear Leaflet's controls too, or the map
+            // shows through for the moment before the form's chunk loads.
+            <div className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/70 backdrop-blur-sm">
               <Spinner className="size-6" />
             </div>
           }
@@ -787,7 +790,10 @@ function IncidentDetail({
       role="dialog"
       aria-modal="true"
       aria-label={`${category.label} report`}
-      className="fixed inset-0 z-[150] flex items-end justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:items-center"
+      // z-[1200]: Leaflet's own controls (.leaflet-top/.leaflet-bottom) sit at
+      // z-index 1000, the highest value Leaflet's stylesheet ever sets — this
+      // has to clear that, not just the rest of the app's modal band.
+      className="fixed inset-0 z-[1200] flex items-end justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:items-center"
     >
       <div className="my-auto w-full max-w-md animate-pop-in rounded-2xl border border-border bg-[#0d1230]/98 p-5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.95)]">
         <header className="flex items-start justify-between gap-3">

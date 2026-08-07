@@ -554,7 +554,12 @@ function Shell({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-[150] flex items-end justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:items-center"
+      // Leaflet's own stylesheet puts its zoom/attribution controls
+      // (.leaflet-top/.leaflet-bottom) at z-index 1000 — the highest value it
+      // ever sets — so any overlay that must sit above a Leaflet map (this
+      // form opens over the Community Map) needs to clear that, not just the
+      // rest of the app's ~60-200 modal band.
+      className="fixed inset-0 z-[1200] flex items-end justify-center overflow-y-auto bg-black/70 p-4 backdrop-blur-sm sm:items-center"
     >
       <div className="my-auto w-full max-w-lg animate-pop-in rounded-2xl border border-border bg-[#0d1230]/98 p-5 shadow-[0_24px_60px_-20px_rgba(0,0,0,0.95)]">
         <header className="mb-4 flex items-center justify-between gap-3">
