@@ -1,4 +1,5 @@
 const bcrypt = require("bcryptjs");
+const crypto = require("crypto");
 
 const User = require("../models/User");
 const ApiError = require("../utils/ApiError");
@@ -97,8 +98,64 @@ const login = asyncHandler(async (req, res) => {
     });
 });
 
+// ==========================================
+// Demo Session
+// ==========================================
+//
+// "Try Demo" on the login page skips the registration form, the login form
+// and OTP — but everything after that must be the real app, not a parallel
+// demo version of it. So this creates a REAL account (a real row in the
+// users collection, hashed password and all) with a fictional identity, and
+// signs it in exactly like a normal login would. Every page downstream calls
+// the same endpoints with the same JWT a real user's browser would send;
+// there is nothing left for them to special-case.
+//
+// A fresh account per click, not one shared demo login, on purpose: two
+// judges trying the product at the same time must never collide on "you
+// already have an active journey", and every demo run starts from the same
+// clean slate a brand-new signup would.
+
+const demoLogin = asyncHandler(async (req, res) => {
+
+    // Random 10-digit phone and a high-entropy email. Both are covered by the
+    // schema's unique index, so on the astronomically unlikely collision this
+    // fails the same way a real signup race does — E11000, mapped to a 409 by
+    // the central error handler — rather than needing its own retry loop.
+    const phone = `9${String(crypto.randomInt(0, 1_000_000_000)).padStart(9, "0")}`;
+    const email = `demo.${crypto.randomBytes(6).toString("hex")}@sheild.app`;
+
+    // Never used to sign in again — the token below is the only credential
+    // that matters — but still hashed like any other password so the account
+    // is a normal row in every other respect.
+    const password = crypto.randomBytes(24).toString("hex");
+    const hashedPassword = await bcrypt.hash(password, BCRYPT_ROUNDS);
+
+    const sheildId = await generateUniqueId(User, "sheildId", ID_PREFIX.USER);
+
+    const demoUser = await User.create({
+        sheildId,
+        fullName: "Aanya Sharma",
+        email,
+        phone,
+        password: hashedPassword,
+        isDemo: true
+    });
+
+    const token = signUserToken(demoUser, { demo: true });
+
+    return sendSuccess(res, {
+        status: 201,
+        message: "Demo session started",
+        data: {
+            token,
+            user: toPublicUser(demoUser)
+        }
+    });
+});
+
 module.exports = {
     signup,
     login,
+    demoLogin,
     toPublicUser
 };

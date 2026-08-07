@@ -163,6 +163,14 @@ export const api = {
       body: input,
     }),
 
+  // "Try Demo": creates and signs in to a real, fictional account server-side,
+  // skipping the registration/login/OTP forms. Everything the returned token
+  // touches afterwards is the real backend — nothing here is fictional.
+  demoLogin: () =>
+    request<{ token: string; user: User }>("/api/auth/demo", {
+      method: "POST",
+    }),
+
   // ==========================================
   // User
   // ==========================================

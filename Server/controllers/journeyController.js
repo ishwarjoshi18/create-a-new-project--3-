@@ -475,9 +475,17 @@ const triggerSOS = asyncHandler(async (req, res) => {
     // Guardian alert notifications: one durable row per guardian plus a
     // high-priority FCM push, so the circle is reached even with every app
     // closed. Awaited so the response can report how many were alerted.
+    //
+    // req.user.demo is only ever true for a token issued by POST
+    // /api/auth/demo (see utils/token.js). A demo emergency still runs every
+    // other step here for real — the journey really flips to Emergency, the
+    // timeline really records it, the traveller's own device really sees the
+    // full SOS pipeline — it just never pages an outside guardian's device.
     const alerted = await notifySafely(
         "sos-alert",
-        notificationService.notifySosAlert(journey.userId, journey)
+        notificationService.notifySosAlert(journey.userId, journey, {
+            notifyGuardians: !req.user?.demo
+        })
     );
 
     await notifySafely(
@@ -577,7 +585,9 @@ const confirmSafeArrival = asyncHandler(async (req, res) => {
     await notifySafely(
         "safe-arrival",
         journey.hadEmergency
-            ? notificationService.notifySosResolved(journey.userId, journey)
+            ? notificationService.notifySosResolved(journey.userId, journey, {
+                notifyGuardians: !req.user?.demo
+            })
             : notificationService.notifySafeArrival(journey.userId, journey)
     );
 

@@ -180,6 +180,20 @@ const userSchema = new mongoose.Schema(
         },
 
         // ==========================
+        // Demo Mode
+        // ==========================
+        //
+        // Set only by POST /api/auth/demo, never by signup. Marks an account
+        // that exists purely so a visitor can use the real app without
+        // registering — same schema, same journeys, same everything else.
+        // The one place this is read is the SOS controller, to keep a demo
+        // emergency from paging a real guardian's device.
+        isDemo: {
+            type: Boolean,
+            default: false
+        },
+
+        // ==========================
         // Moderation privilege
         // ==========================
         //

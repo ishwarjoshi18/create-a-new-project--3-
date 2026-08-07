@@ -254,7 +254,12 @@ const locationData = (journey) => {
 // high-priority push; the traveller gets their own confirmation copy so the
 // inbox records that the alert went out.
 
-const notifySosAlert = async (userOrId, journey) => {
+// `notifyGuardians` (the option, not the helper below) defaults true and is
+// only ever passed false by a demo account's SOS trigger — see
+// journeyController.triggerSOS. Everything else about the alert (the DB row,
+// the traveller's own copy, the socket emit) is unaffected; only the fan-out
+// that would reach an outside guardian's device is skipped.
+const notifySosAlert = async (userOrId, journey, { notifyGuardians: shouldAlertGuardians = true } = {}) => {
 
     const user = await resolveUser(userOrId);
 
@@ -267,24 +272,26 @@ const notifySosAlert = async (userOrId, journey) => {
         link: `/guardian/portal?journey=${journey?._id || ""}`
     };
 
-    const guardians = await notifyGuardians(
-        user._id,
-        {
-            journeyId: journey?._id || null,
-            type: NOTIFICATION_TYPES.SOS_ALERT,
-            title: "🚨 SOS Alert",
-            message: `${user.fullName} needs immediate help. Tap to view live location.`,
-            actions: [
-                {
-                    action: NOTIFICATION_ACTIONS.VIEW_LOCATION,
-                    label: "View live location",
-                    style: "danger"
-                }
-            ],
-            data
-        },
-        { sheildId: user.sheildId }
-    );
+    const guardians = shouldAlertGuardians
+        ? await notifyGuardians(
+            user._id,
+            {
+                journeyId: journey?._id || null,
+                type: NOTIFICATION_TYPES.SOS_ALERT,
+                title: "🚨 SOS Alert",
+                message: `${user.fullName} needs immediate help. Tap to view live location.`,
+                actions: [
+                    {
+                        action: NOTIFICATION_ACTIONS.VIEW_LOCATION,
+                        label: "View live location",
+                        style: "danger"
+                    }
+                ],
+                data
+            },
+            { sheildId: user.sheildId }
+        )
+        : [];
 
     const own = await notifyUser(
         user._id,
@@ -310,11 +317,15 @@ const notifySosAlert = async (userOrId, journey) => {
 // 2. SOS resolved
 // ==========================================
 
-const notifySosResolved = async (userOrId, journey) => {
+const notifySosResolved = async (userOrId, journey, { notifyGuardians: shouldAlertGuardians = true } = {}) => {
 
     const user = await resolveUser(userOrId);
 
     if (!user) return [];
+
+    // Symmetric with notifySosAlert: a demo emergency that never reached a
+    // real guardian must not send them a "resolved" notification either.
+    if (!shouldAlertGuardians) return [];
 
     return notifyGuardians(
         user._id,

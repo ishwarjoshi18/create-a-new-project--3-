@@ -1,11 +1,12 @@
 import { useNavigate, Link } from "react-router-dom"
 import { useState } from "react"
-import { ArrowRight, Mail, Lock, Eye, EyeOff, Loader2, Info } from "lucide-react"
+import { ArrowRight, Mail, Lock, Eye, EyeOff, Loader2, Info, Sparkles } from "lucide-react"
 import { AuthShell } from "@/components/sheild/auth-shell"
 import { RoleToggle } from "@/components/sheild/role-toggle"
 import { PhoneVerification } from "@/components/sheild/phone-verification-lazy"
 import { api, toErrorMessage } from "@/lib/api"
 import { saveSession } from "@/lib/auth"
+import { startDemoSession } from "@/lib/demoData"
 import { useTranslation } from "@/src/i18n/useTranslation"
 import type { User as SheildUser } from "@/lib/types"
 
@@ -16,6 +17,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [demoLoading, setDemoLoading] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
   // The backend issues the JWT once the password checks out, but it is held
@@ -67,6 +69,23 @@ export default function LoginPage() {
     if (!pending) return
     saveSession(pending.token, pending.user)
     navigate("/dashboard", { replace: true })
+  }
+
+  // No registration form, no login form, no OTP — but a real backend call:
+  // the server creates and signs in to a real account, saved through the
+  // exact same saveSession() a normal login uses. Every page downstream, and
+  // every API call it makes, treats this exactly like a signed-in user
+  // because it is one.
+  async function handleTryDemo() {
+    setError("")
+    setDemoLoading(true)
+    try {
+      await startDemoSession()
+      navigate("/dashboard", { replace: true })
+    } catch (err) {
+      setError(toErrorMessage(err))
+      setDemoLoading(false)
+    }
   }
 
   if (pending) {
@@ -190,6 +209,23 @@ export default function LoginPage() {
             )}
           </button>
         </form>
+
+        <button
+          type="button"
+          onClick={handleTryDemo}
+          disabled={demoLoading || loading}
+          className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-full border border-secondary/40 bg-secondary/5 px-6 py-3 text-sm font-medium text-secondary transition-colors hover:border-secondary/60 hover:bg-secondary/10 disabled:cursor-not-allowed disabled:opacity-70"
+        >
+          {demoLoading ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <Sparkles className="size-4" />
+          )}
+          {t("auth.tryDemo")}
+        </button>
+        <p className="mt-2 text-center text-xs text-muted-foreground">
+          {t("auth.tryDemoCaption")}
+        </p>
 
         {/* Divider */}
         <div className="my-6 flex items-center gap-3">

@@ -2,7 +2,7 @@ const express = require("express");
 
 const router = express.Router();
 
-const { signup, login } = require("../controllers/authController");
+const { signup, login, demoLogin } = require("../controllers/authController");
 const { loginLimiter, signupLimiter } = require("../middleware/rateLimiter");
 
 // ==========================================
@@ -19,5 +19,10 @@ router.post("/signup", signupLimiter, signup);
 
 // User Login
 router.post("/login", loginLimiter, login);
+
+// "Try Demo" — creates and signs in to a real, fictional account. Shares
+// signup's limiter: it writes a user row exactly like signup does, so it
+// deserves the same protection against scripted abuse.
+router.post("/demo", signupLimiter, demoLogin);
 
 module.exports = router;

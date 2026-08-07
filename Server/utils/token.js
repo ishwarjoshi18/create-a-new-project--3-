@@ -17,12 +17,18 @@ const ROLES = {
     GUARDIAN: "guardian"
 };
 
-const signUserToken = (user) =>
+// `demo` is additive and defaults to false, so every existing call site
+// (plain `signUserToken(user)`) signs the exact same payload it always has.
+// True only for the token issued by POST /api/auth/demo. It is safe to bake
+// into the token, unlike isAdmin: it never changes for the life of the
+// account, so there is no revocation window to worry about.
+const signUserToken = (user, { demo = false } = {}) =>
     jwt.sign(
         {
             id: user._id,
             sheildId: user.sheildId,
-            role: ROLES.USER
+            role: ROLES.USER,
+            ...(demo ? { demo: true } : {})
         },
         process.env.JWT_SECRET,
         { expiresIn: TOKEN_EXPIRY }
